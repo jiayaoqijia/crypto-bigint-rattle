@@ -1,0 +1,39 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Division, and arithmetic modulo a number.
+from RattleGenerated.Prelude use ThisTarget
+mod Modular {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.crypto_bigint.crate.needs {𝓁} as needs
+from Rattle.crypto_bigint.specs.Lemmas.Forms use divisor_of, sub_high, sub_low
+from Rattle.digits.specs use AreZeros, IsTrimmed, value
+from Rattle.digits.specs.Lemmas.Values use zeros_replicate
+from native.List use length
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub modular-impl-Uint-LIMBS-div_rem_vartime-div_rem-quotient-requires-clause-unnamed-2 :
+    needs.modular-impl-Uint-LIMBS-div_rem_vartime-div_rem-quotient-requires-clause-unnamed-2-goal
+modular-impl-Uint-LIMBS-div_rem_vartime-div_rem-quotient-requires-clause-unnamed-2 generics known =
+    let same : known.deref.result.now ≡ known.borrow-trim.new = grind (known.deref.ensures.value) in
+    let positive : 0 < value known.to_vec-divisor.result =
+      subst (λ it. 0 < it) (sym known.to_vec-divisor.ensures.value.1) known.invariant_of-rhs.positive in
+    subst (λ it. (0 < length it) × IsTrimmed it) (sym same)
+      (divisor_of known.borrow-trim.new _ known.trim.ensures.value positive)
+
+pub modular-impl-Uint-LIMBS-rem_of_product-multiply-requires-clause-zeros :
+    needs.modular-impl-Uint-LIMBS-rem_of_product-multiply-requires-clause-zeros-goal
+modular-impl-Uint-LIMBS-rem_of_product-multiply-requires-clause-zeros generics known =
+    subst AreZeros (sym known.deref_mut.ensures.before)
+      (subst AreZeros (sym known.vec!from_zero-wide.ensures.elements) (zeros_replicate _))
+
+pub modular-impl-Uint-LIMBS-rem_of_product-div_rem-rest-requires-clause-unnamed-2 :
+    needs.modular-impl-Uint-LIMBS-rem_of_product-div_rem-rest-requires-clause-unnamed-2-goal
+modular-impl-Uint-LIMBS-rem_of_product-div_rem-rest-requires-clause-unnamed-2 generics known =
+    let same : known.deref-2.result.now ≡ known.borrow-trim.new = grind (known.deref-2.ensures.value) in
+    let positive : 0 < value known.to_vec-divisor.result =
+      subst (λ it. 0 < it) (sym known.to_vec-divisor.ensures.value.1) known.invariant_of-p.positive in
+    subst (λ it. (0 < length it) × IsTrimmed it) (sym same)
+      (divisor_of known.borrow-trim.new _ known.trim.ensures.value positive)

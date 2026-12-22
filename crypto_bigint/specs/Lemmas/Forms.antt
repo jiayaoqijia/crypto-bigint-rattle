@@ -1,0 +1,97 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the Montgomery form needs: the modulus that `reduce` takes, the form of a number, and the bits of an
+-- exponent.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleChecker.Goals.EachItem use EachItem
+from Rattle.crypto_bigint.specs.Lemmas.Residues use cancelled, low_word, same_low
+from Rattle.crypto_bigint.specs.Lemmas.Words use words_are_digits
+from Rattle.digits.specs use AreDigits, IsModulus, IsTrimmed, Writes, value, weight
+from Rattle.digits.specs.Lemmas.Values use value-nil, weight_in_bits
+from native.Bits use test_bit, test_bit_def
+from native.List use get_or, length
+from native.Nat use add-mul-mod_self_right, div-add-mod, div-div-eq-div-mul, mod-eq_of_lt, mod-mul-mod, mul-mod-mod, pow-add, pow-suc, pow-succ', pow-zero
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Digits of a number above 0 are not empty.
+pub nonempty : (xs : List ℕ) → 0 < value xs → 0 < length xs
+unfolding length
+nonempty [] positive = absurd (omega only (positive, value-nil))
+nonempty (x ∷ rest) _ = omega only
+
+-- What `div_rem` needs of a divisor that `trim` wrote.
+pub divisor_of : (xs : List ℕ) (n : ℕ) → Writes xs n → 0 < n → (0 < length xs) × IsTrimmed xs
+divisor_of xs n (_, trimmed, same) positive = (nonempty xs (omega only (same, positive)), trimmed)
+
+-- An odd modulus of 64-bit limbs, and its inverse, as `reduce` needs them.
+pub modulus_of {𝓁} : (xs : List ℕ) (inverse : ℕ) → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 64) xs → length xs ≤ 2 ^ 57
+    → value xs % 2 ≡ 1 → (value xs * inverse + 1) % 2 ^ 64 ≡ 0 → IsModulus xs inverse
+modulus_of xs inverse each short odd inverts =
+    let digits = words_are_digits {𝓁} xs each in
+    (digits, nonempty xs (omega only (odd)), short, odd,
+      same_low {m = get_or xs 0 0} {n = value xs} {inverse = inverse} (sym (low_word xs (digits 0))) ∙ inverts)
+
+-- What `reduce` leaves of a product with `R * R % m` is the form of the number.
+pub form_of : {m t a r2 : ℕ} (n : ℕ) → m % 2 ≡ 1 → t < m → r2 ≡ weight n * weight n % m
+    → t * weight n % m ≡ a * r2 % m → t ≡ a * weight n % m
+form_of {m} {t} {a} {r2} n odd small r2_is same =
+    let w = weight n in
+    let step : t * w % m ≡ a * w * w % m =
+      same ∙ ap (λ it. a * it % m) r2_is ∙ mul-mod-mod a (w * w) m ∙ ap (λ it. it % m) (omega only) in
+    cancelled (64 * n) odd small (subst (λ it. t * it % m ≡ a * w * it % m) (weight_in_bits n) step)
+
+-- What `reduce` leaves of a form is the number below the modulus.
+pub retrieved : {m t f x : ℕ} (n : ℕ) → m % 2 ≡ 1 → t < m → f < m → t * weight n % m ≡ f % m
+    → f ≡ x * weight n % m → t ≡ x % m
+retrieved {m} {t} {f} {x} n odd small f_small same f_is =
+    let step : t * weight n % m ≡ x * weight n % m = same ∙ mod-eq_of_lt f_small ∙ f_is in
+    cancelled (64 * n) odd small (subst (λ it. t * it % m ≡ x * it % m) (weight_in_bits n) step)
+
+-- The parameters of an odd modulus, from the rests that `new` makes.
+pub params_of : {m s one r2 inverse v : ℕ} → m % 2 ≡ 1 → m < s → one ≡ 1 % s * s % m → r2 ≡ one * s % m
+    → m % 2 ^ 64 ≡ v % 2 ^ 64 → (v * inverse + 1) % 2 ^ 64 ≡ 0
+    → (one ≡ s % m) × (r2 ≡ s * s % m) × ((m * inverse + 1) % 2 ^ 64 ≡ 0)
+params_of {m} {s} {one} {r2} {inverse} {v} odd small one_is r2_is low inverts =
+    let first : 1 % s ≡ 1 = mod-eq_of_lt (omega only (odd, small)) in
+    let one_rest : one ≡ s % m = one_is ∙ ap (λ it. it * s % m) first ∙ ap (λ it. it % m) (omega only) in
+    (one_rest, r2_is ∙ ap (λ it. it * s % m) one_rest ∙ mod-mul-mod s s m,
+      same_low {m = m} {n = v} {inverse = inverse} low ∙ inverts)
+
+-- The exponent above bit `i`, from the part above bit `i + 1` and bit `i`.
+pub halving : (e i : ℕ) → e / 2 ^ i ≡ 2 * (e / 2 ^ suc i) + cond (test_bit e i) 1 0
+halving e i =
+    let q = e / 2 ^ i in
+    let down : e / 2 ^ suc i ≡ q / 2 =
+      ap (λ it. e / it) (pow-succ' 2 i ∙ omega only) ∙ sym (div-div-eq-div-mul e (2 ^ i) 2) in
+    let bit : cond (test_bit e i) 1 0 ≡ q % 2 = grind (test_bit_def e i) in
+    omega only (down, bit, div-add-mod q 2)
+
+-- A power with a doubled exponent, and one more if the bit is set.
+pub doubled : (x h : ℕ) (b : Bool) → x ^ (2 * h + cond b 1 0) ≡ cond b (x ^ h * x ^ h * x) (x ^ h * x ^ h)
+doubled x h true =
+    let one_power : x ^ 1 ≡ x = pow-suc x 0 ∙ ap (λ it. it * x) (pow-zero x) ∙ omega only in
+    ap (λ k. x ^ k) (omega only) ∙ pow-add x (h + h) 1 ∙ ap (λ it. it * x ^ 1) (pow-add x h h)
+      ∙ ap (λ it. x ^ h * x ^ h * it) one_power
+doubled x h false = ap (λ k. x ^ k) (omega only) ∙ pow-add x h h
+
+-- `sub_mod` when nothing was borrowed.
+pub sub_low : {a b p s d : ℕ} → a < s → b ≤ a → a < b + p → d ≡ (a + s - (b + 0)) % s → d ≡ (a + p - b) % p
+sub_low {a} {b} {p} {s} {d} a_small le below d_is =
+    let k = a - b in
+    let moved : a + s - (b + 0) ≡ k + 1 * s = omega only (le) in
+    let back : a + p - b ≡ k + 1 * p = omega only (le) in
+    d_is ∙ ap (λ it. it % s) moved ∙ add-mul-mod_self_right k 1 s ∙ mod-eq_of_lt (omega only (a_small, le))
+      ∙ sym (ap (λ it. it % p) back ∙ add-mul-mod_self_right k 1 p ∙ mod-eq_of_lt (omega only (below, le)))
+
+-- `sub_mod` when it borrowed, and added the modulus back.
+pub sub_high : {a b p s d r : ℕ} → p < s → a < b → b < a + p → d ≡ (a + s - (b + 0)) % s → r ≡ (d + p) % s
+    → r ≡ (a + p - b) % p
+sub_high {a} {b} {p} {s} {d} {r} p_small less below d_is r_is =
+    let k = a + p - b in
+    let d_low : d ≡ a + s - b = d_is ∙ ap (λ it. it % s) (omega only) ∙ mod-eq_of_lt (omega only (p_small, less, below)) in
+    let moved : d + p ≡ k + 1 * s = omega only (d_low, p_small, less, below) in
+    r_is ∙ ap (λ it. it % s) moved ∙ add-mul-mod_self_right k 1 s ∙ mod-eq_of_lt (omega only (p_small, less, below))
+      ∙ sym (mod-eq_of_lt (omega only (less, below)))

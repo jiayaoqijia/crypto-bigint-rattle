@@ -1,0 +1,200 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The value of limbs that are made, cut or filled up.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Traits.Clone use Appends, AreClones, Equal, or_itself
+from Rattle.core.specs.Sequences.Slice.Nested use flattened
+from Rattle.digits.specs use AreDigits, AreZeros, IsTrimmed, IsWidth, value, value_below, weight
+from native.Bool use eqb, ltb
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from Rattle.digits.specs.Lemmas.Values use
+    all_zeros, digits_append, digits_replicate, trimmed_fits, value-append, value-nil, value-one, value_below-suc,
+    value_below-zero, value_cut, value_fits, value-take, weight-add, weight_mono, weight-one, weight-suc, weight-zero, weight_in_bits, weight_pos,
+    zeros_replicate
+from native.List use
+    drop, elements, get_or, length, length-append, length-replicate, lengths, replicate, set, take, take_of_length-le
+from native.Nat use mul-le-mul_left, mul-lt-mul_of_pos_right, add-mul-div_right, add-mul-mod_self_right, div-add-mod', div-eq_of_lt, mod-eq_of_lt, mod-lt
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A number written as a low part below `w` and a high part.
+pub split : {s lo hi w : ℕ} → lo + hi * w ≡ s → lo < w → (lo ≡ s % w) × (hi ≡ s / w)
+split {s} {lo} {hi} {w} is small =
+    let positive : 0 < w = omega only (small) in
+    (sym (ap (λ it. it % w) (sym is) ∙ add-mul-mod_self_right lo hi w ∙ mod-eq_of_lt small),
+      sym (ap (λ it. it / w) (sym is) ∙ add-mul-div_right lo hi positive ∙ ap (λ it. it + hi) (div-eq_of_lt small)
+        ∙ omega only))
+
+pub value_zeros : (n : ℕ) → value (replicate n 0) ≡ 0
+value_zeros n = all_zeros (replicate n 0) (length (replicate n 0)) (zeros_replicate n)
+
+-- `n` limbs that are all ones.
+pub value_ones : (n : ℕ) → value (replicate n (2 ^ 64 - 1)) + 1 ≡ weight n
+unfolding replicate value_below weight
+value_ones zero = omega only (value-nil, weight-zero)
+value_ones (suc n) =
+    let cut = value-append [ 2 ^ 64 - 1 ] (replicate n (2 ^ 64 - 1)) in
+    let w = weight-add 1 n in
+    omega only (cut, value-one (2 ^ 64 - 1), value_ones n, w, weight-one, ap (λ it. it * weight n) weight-one)
+
+-- `x` in the lowest of `n` limbs.
+pub value_first : (n x : ℕ) → value (set (replicate (suc n) 0) 0 x) ≡ x
+unfolding replicate set value_below weight
+value_first n x =
+    omega only (value-append [ x ] (replicate n 0), value-one x, value_zeros n)
+
+-- Zeros at the top change nothing.
+pub same_digits : (xs ys : List ℕ) → AreClones (or_itself Equal) xs ys → ys ≡ xs
+same_digits [] [] _ = refl
+same_digits (x ∷ xs) (y ∷ ys) (is, rest) =
+    let first : y ≡ x = elim is [ inl e ↦ e | inr e ↦ e ] in
+    ap (λ it. it ∷ ys) first ∙ ap (λ it. x ∷ it) (same_digits xs ys rest)
+same_digits [] (_ ∷ _) never = absurd never
+same_digits (_ ∷ _) [] never = absurd never
+
+pub resized : {old new : List ℕ} {n : ℕ} → AreDigits old → length old ≤ n
+    → Appends (or_itself Equal) (take n old) (replicate (n - length old) 0) new
+    → AreDigits new × (length new ≡ n) × (value new ≡ value old)
+resized {old} {new} {n} fit shorter (clones, same, is) =
+    let k = n - length old in
+    let zeros : clones ≡ replicate k 0 =
+      same_digits (replicate k 0) clones same in
+    let whole : new ≡ old ++ replicate k 0 =
+      is ∙ ap (λ it. it ++ clones) (take_of_length-le old shorter) ∙ ap (λ it. old ++ it) zeros in
+    (subst AreDigits (sym whole) (digits_append fit (digits_replicate k (omega only))),
+      ap length whole ∙ length-append old (replicate k 0) ∙ omega only (length-replicate {A = ℕ} k 0, shorter),
+      ap value whole ∙ value-append old (replicate k 0)
+        ∙ ap (λ it. value old + it * weight (length old)) (value_zeros k) ∙ omega only)
+
+-- Trimmed digits of a number below `weight n` fit in `n` limbs, and keep their value when filled up to `n`.
+pub filled : {old new : List ℕ} {n : ℕ} → AreDigits old → IsTrimmed old → value old < weight n
+    → Appends (or_itself Equal) (take n old) (replicate (n - length old) 0) new
+    → AreDigits new × (length new ≡ n) × (value new ≡ value old)
+filled {old} {n = n} fit trimmed small appends = resized fit (trimmed_fits old n trimmed small) appends
+
+-- The lowest limb decides whether the number is odd.
+pub low_limb : (xs : List ℕ) → 0 < length xs → value xs % 2 ≡ get_or xs 0 0 % 2
+unfolding get_or length value_below weight
+low_limb [] long = absurd (omega only (long))
+low_limb (x ∷ rest) _ =
+    let whole : value (x ∷ rest) ≡ x + value rest * 2 ^ 64 =
+      value-append [ x ] rest ∙ omega only (value-one x, weight-one) in
+    let even : value rest * 2 ^ 64 ≡ value rest * 2 ^ 63 * 2 = omega only in
+    ap (λ it. it % 2) (whole ∙ ap (λ it. x + it) even) ∙ add-mul-mod_self_right x (value rest * 2 ^ 63) 2
+
+-- Two additions, each with a carry out of `w`.
+pub adds : {a b c v1 v2 w : ℕ} (c1 c2 : Bool) → v1 + cond c1 w 0 ≡ a + b → v2 + cond c2 w 0 ≡ v1 + c → v2 < w
+    → (v2 ≡ (a + b + c) % w) × (cond c1 1 0 + cond c2 1 0 ≡ (a + b + c) / w)
+adds true true one two small = split (omega only (one, two)) small
+adds true false one two small = split (omega only (one, two)) small
+adds false true one two small = split (omega only (one, two)) small
+adds false false one two small = split (omega only (one, two)) small
+
+-- Two subtractions, each with a borrow from `w`.
+pub subs : {a b c v1 v2 w : ℕ} (u1 u2 : Bool) → v1 + b ≡ a + cond u1 w 0 → v2 + c ≡ v1 + cond u2 w 0 → v2 < w
+    → b < w → c ≤ 1 → a < w
+    → (v2 ≡ (a + w - (b + c)) % w) × (((u1 ≡ true) ⊎ (u2 ≡ true)) ↔ (a < b + c))
+subs {a} {b} {c} {v1} {v2} {w} true true one two small b_small c_small a_small = absurd (omega only (one, two, small, b_small, c_small, a_small))
+subs {a} {b} {c} {v1} {v2} {w} true false one two small b_small c_small a_small =
+    ((split {hi = 0} (omega only (one, two, a_small)) small).0, ((λ _. omega only (one, two, small)), λ _. inl refl))
+subs {a} {b} {c} {v1} {v2} {w} false true one two small b_small c_small a_small =
+    ((split {hi = 0} (omega only (one, two, a_small)) small).0, ((λ _. omega only (one, two, small)), λ _. inr refl))
+subs {a} {b} {c} {v1} {v2} {w} false false one two small b_small c_small a_small =
+    ((split {hi = 1} (omega only (one, two)) small).0,
+      ((λ e. elim e [ inl never ↦ absurd (cc never) | inr never ↦ absurd (cc never) ]),
+        λ less. absurd (omega only (one, two, less))))
+
+-- A quotient is 0 just when the number is below the divisor.
+pub below_size : {s w : ℕ} → 0 < w → (s / w ≡ 0 → s < w) × (s < w → s / w ≡ 0)
+below_size {s} {w} positive =
+    ((λ none. omega only (div-add-mod' s w, ap (λ it. it * w) none, mod-lt s {m = w} positive)), λ less. div-eq_of_lt less)
+
+-- A number has no more bits than its limbs.
+pub width_bound : {width n : ℕ} (many : ℕ) → IsWidth width n → n < weight many → width ≤ 64 * many
+width_bound {width} {n} many (_, least) small =
+    let cases : (width ≤ 64 * many) ⊎ (64 * many < width) = omega only in
+    elim cases [
+      inl fits ↦ fits
+    | inr more ↦
+        absurd (omega only (small, least (omega only (more)), weight_in_bits many,
+          two-pow-le-two-pow (64 * many) (width - 1) (omega only (more))))
+    ]
+
+-- The two additions of `carrying_add`, as `add_at` states them.
+pub carry_step : {a b c d v1 v2 w w1 w2 : ℕ} (c1 c2 : Bool) → w1 ≡ w → w2 ≡ w → d ≡ c
+    → v1 + cond c1 w1 0 ≡ a + b * weight 0 → v2 + cond c2 w2 0 ≡ v1 + d * weight 0 → v2 < w
+    → (v2 ≡ (a + b + c) % w) × (cond c1 1 0 + cond c2 1 0 ≡ (a + b + c) / w)
+carry_step {a} {b} {c} {d} {v1} {v2} {w} c1 c2 e1 e2 ed one two small =
+    adds {a = a} {b = b} {c = c} {v1 = v1} {v2 = v2} {w = w} c1 c2 (rw (← e1) (omega only (one, ap (λ it. b * it) weight-zero)))
+      (rw (← e2) (omega only (two, ed, ap (λ it. d * it) weight-zero))) small
+
+-- The two subtractions of `borrowing_sub`, as `subtract_at` states them.
+pub borrow_step : {a b c d v1 v2 w w1 w2 : ℕ} (u1 u2 : Bool) → w1 ≡ w → w2 ≡ w → d ≡ c
+    → v1 + b * weight 0 ≡ a + cond u1 w1 0 → v2 + d * weight 0 ≡ v1 + cond u2 w2 0 → v2 < w
+    → b < w → c ≤ 1 → a < w
+    → (v2 ≡ (a + w - (b + c)) % w) × (((u1 ≡ true) ⊎ (u2 ≡ true)) ↔ (a < b + c))
+borrow_step {a} {b} {c} {d} {v1} {v2} {w} u1 u2 e1 e2 ed one two small b_small c_small a_small =
+    subs {a = a} {b = b} {c = c} {v1 = v1} {v2 = v2} {w = w} u1 u2 (rw (← e1) (omega only (one, ap (λ it. b * it) weight-zero)))
+      (rw (← e2) (omega only (two, ed, ap (λ it. d * it) weight-zero))) small
+      b_small c_small a_small
+
+-- `x` in the lowest of `n` limbs, and zeros above it.
+pub first_of : (n x : ℕ) → 0 < n → x < 2 ^ 64 → value (set (replicate n 0) 0 x) ≡ x % weight n
+first_of zero x more _ = absurd (omega only (more))
+first_of (suc n) x _ small =
+    let room : 2 ^ 64 ≤ weight (suc n) = rw (← weight-one) (weight_mono {i = 1} {j = suc n} (omega only)) in
+    value_first n x ∙ sym (mod-eq_of_lt (omega only (small, room)))
+
+-- The lower and the upper `n` limbs of a wide number.
+pub halves : (wide : List ℕ) (n p : ℕ) → AreDigits wide → n ≤ length wide → value wide ≡ p
+    → (value (take n wide) ≡ p % weight n) × (value (drop n wide) ≡ p / weight n)
+halves wide n p fit inside is =
+    let cut = value_cut wide n inside in
+    let low : value (take n wide) < weight n = rw (value-take wide n inside) (value_fits wide n fit) in
+    split (sym cut ∙ is) low
+
+-- A number of `n` limbs moved up by fewer than `64 * n` bits fits in `2 * n` limbs.
+pub shifted_fits : {a s n : ℕ} → a < weight n → s ≤ 64 * n → a * 2 ^ s < weight (2 * n)
+shifted_fits {a} {s} {n} small short =
+    let up : 2 ^ s ≤ weight n = rw (weight_in_bits n) (two-pow-le-two-pow s (64 * n) short) in
+    let first : a * 2 ^ s < weight n * 2 ^ s = mul-lt-mul_of_pos_right small (two-pow-pos s) in
+    let second : weight n * 2 ^ s ≤ weight n * weight n = mul-le-mul_left (weight n) up in
+    let whole : weight (2 * n) ≡ weight n * weight n = ap weight {x = 2 * n} {y = n + n} (omega only) ∙ weight-add n n in
+    omega only (first, second, whole)
+
+-- A trimmed number below `weight n` fits in `n` limbs.
+pub trimmed_short : (xs : List ℕ) (n : ℕ) → IsTrimmed xs → value xs < weight n → length xs ≤ n
+trimmed_short xs n trimmed small = trimmed_fits xs n trimmed small
+
+-- ---- Buffers on the stack
+
+-- Rows of zeros, read as one slice.
+pub flat_zeros : (k n : ℕ) → AreZeros (flattened (replicate k (replicate n 0)))
+unfolding replicate
+flat_zeros zero n i = grind (elements)
+flat_zeros (suc k) n i = grind (elements, lengths, flat_zeros k n (i - n), length-replicate {A = ℕ} n 0)
+
+-- A number with a row of zeros above it.
+pub padded : (xs : List ℕ) (n : ℕ) → value (flattened (xs ∷ (replicate n 0 ∷ []))) ≡ value xs
+padded xs n =
+    ap (λ it. value (xs ++ it)) (append-nil (replicate n 0)) ∙ value-append xs (replicate n 0)
+      ∙ ap (λ it. value xs + it * weight (length xs)) (value_zeros n) ∙ omega only
+
+-- ---- What the borrows of a subtraction tell
+
+pub less_test : (r : Bool) {a b d w : ℕ} → a < w → b < w → d < w → d + b ≡ a + cond r w 0 → ltb a b ≡ r
+less_test true a_fits b_fits d_fits is = grind only (a_fits, b_fits, d_fits, is)
+less_test false a_fits b_fits d_fits is = grind only (a_fits, b_fits, d_fits, is)
+
+pub greater_test : (u : Bool) {a b d e w : ℕ} → a < w → b < w → d < w → e < w → d + b ≡ a + cond false w 0
+    → e + d ≡ 0 + cond u w 0 → ltb b a ≡ u
+greater_test true a_fits b_fits d_fits e_fits is rest = grind only (a_fits, b_fits, d_fits, e_fits, is, rest)
+greater_test false a_fits b_fits d_fits e_fits is rest = grind only (a_fits, b_fits, d_fits, e_fits, is, rest)
+
+pub zero_test : (u : Bool) {d e w : ℕ} → d < w → e < w → e + d ≡ 0 + cond u w 0 → not u ≡ eqb d 0
+zero_test true d_fits e_fits rest = grind only (d_fits, e_fits, rest)
+zero_test false d_fits e_fits rest = grind only (d_fits, e_fits, rest)

@@ -1,0 +1,274 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Making a `Uint`, and its arithmetic that wraps around 2^(64 * LIMBS) or says that it would.
+
+use std::alloc::{Layout, handle_alloc_error};
+
+use crate::Uint;
+
+ghost { from native.Bool use eqb, leb, ltb };
+
+impl<const LIMBS: usize> Uint<LIMBS> {
+    /// Limbs that are copied as they are. The value of an array of `LIMBS` limbs is below 2^(64 * LIMBS).
+    #[inline]
+    pub(crate) fn of_slice(words: &[u64]) -> Self
+        requires { length words.now ≡ LIMBS }
+        ensures { result ≡ specs.value words.now }
+    {
+        let mut limbs = [0; LIMBS];
+        limbs.copy_from_slice(words);
+        Uint { limbs }
+    }
+
+    /// Digits with no more value than `LIMBS` limbs hold, filled up with zeros.
+    pub(crate) fn of_digits(mut words: Vec<u64>) -> Self
+        requires { specs.AreDigits words × (specs.value words < specs.size LIMBS) × specs.IsTrimmed words }
+        ensures { result ≡ specs.value words }
+    {
+        words.resize(LIMBS, 0);
+        Uint::of_slice(&words)
+    }
+
+    /// The limbs, as a vector.
+    #[inline]
+    pub(crate) fn to_vec(&self) -> Vec<u64>
+        ensures { (length result ≡ LIMBS) × (specs.value result ≡ self.now) × (self.now < specs.size LIMBS) }
+    {
+        self.limbs.to_vec()
+    }
+
+    #[inline]
+    pub fn zero() -> Self
+        ensures { result ≡ 0 }
+    {
+        Uint { limbs: [0; LIMBS] }
+    }
+
+    /// 1, or 0 if there are no limbs.
+    #[inline]
+    pub fn one() -> Self
+        ensures { result ≡ 1 % specs.size LIMBS }
+    {
+        Uint::from_u64(1)
+    }
+
+    /// 2^(64 * LIMBS) - 1
+    #[inline]
+    pub fn max() -> Self
+        ensures { result ≡ specs.size LIMBS - 1 }
+    {
+        Uint { limbs: [u64::MAX; LIMBS] }
+    }
+
+    /// `n`, cut to the limbs there are.
+    #[inline]
+    pub fn from_u64(n: u64) -> Self
+        ensures { result ≡ n % specs.size LIMBS }
+    {
+        let mut limbs = [0; LIMBS];
+        if !limbs.is_empty() {
+            limbs[0] = n;
+        }
+        Uint { limbs }
+    }
+
+    #[inline]
+    pub const fn from_words(words: [u64; LIMBS]) -> Self
+        ensures { result ≡ specs.value words }
+    {
+        Uint { limbs: words }
+    }
+
+    #[inline]
+    pub const fn to_words(self) -> [u64; LIMBS]
+        ensures { specs.value result ≡ self }
+    {
+        self.limbs
+    }
+
+    #[inline]
+    pub fn as_words(&self) -> &[u64; LIMBS]
+        ensures { specs.value result.now ≡ self.now }
+    {
+        &self.limbs
+    }
+
+    #[inline]
+    pub fn is_zero(&self) -> bool
+        ensures { result ≡ eqb self.now 0 }
+    {
+        // 0 less the number borrows unless the number is 0.
+        let mut rest = [0; LIMBS];
+        !digits::constant::subtract(&mut rest, &self.limbs)
+    }
+
+    #[inline]
+    pub fn is_odd(&self) -> bool
+        ensures { result ≡ eqb (self.now % 2) 1 }
+    {
+        !self.limbs.is_empty() && self.limbs[0] % 2 == 1
+    }
+
+    // ---- Addition and subtraction
+
+    /// `self + rhs + carry`, with what goes above the top limb.
+    pub fn carrying_add(&self, rhs: &Self, carry: u64) -> (Self, u64)
+        ensures { result.0 ≡ (self.now + rhs.now + carry) % specs.size LIMBS }
+        ensures carry { result.1 ≡ (self.now + rhs.now + carry) / specs.size LIMBS }
+        ensures fits { (self.now < specs.size LIMBS) × (rhs.now < specs.size LIMBS) }
+    {
+        if self.limbs.is_empty() && rhs.limbs.is_empty() {
+            return (*self, carry);
+        }
+        let mut out = self.limbs;
+        let first = digits::constant::add_masked(&mut out, &rhs.limbs, u64::MAX);
+        let second = digits::constant::add_digit(&mut out, carry);
+        (Uint { limbs: out }, first as u64 + second)
+    }
+
+    #[inline]
+    pub fn wrapping_add(&self, rhs: &Self) -> Self
+        ensures { result ≡ (self.now + rhs.now) % specs.size LIMBS }
+        ensures fits { rhs.now < specs.size LIMBS }
+    {
+        self.carrying_add(rhs, 0).0
+    }
+
+    #[inline]
+    pub fn checked_add(&self, rhs: &Self) -> Option<Self>
+        ensures { result ≡ cond (ltb (self.now + rhs.now) (specs.size LIMBS)) (Some (self.now + rhs.now)) None }
+    {
+        let (sum, carry) = self.carrying_add(rhs, 0);
+        if carry == 0 { Some(sum) } else { None }
+    }
+
+    /// `self - (rhs + borrow)`, where only the top bit of `borrow` counts. The borrow that comes out is 0, or
+    /// 2^64 - 1 if `rhs` and the borrow were more than `self`.
+    pub fn borrowing_sub(&self, rhs: &Self, borrow: u64) -> (Self, u64)
+        ensures {
+            result.0 ≡ (self.now + specs.size LIMBS - (rhs.now + borrow / 2 ^ 63)) % specs.size LIMBS
+        }
+        ensures borrow { result.1 ≡ cond (ltb self.now (rhs.now + borrow / 2 ^ 63)) (2 ^ 64 - 1) 0 }
+        ensures fits { self.now < specs.size LIMBS }
+    {
+        let taken = borrow >> 63;
+        let mut out = self.limbs;
+        let first = digits::constant::subtract(&mut out, &rhs.limbs);
+        let second = digits::constant::subtract_digit(&mut out, taken);
+        // At most one of the two borrows, so this is 0 or all ones.
+        (Uint { limbs: out }, 0u64.wrapping_sub(first as u64 + second))
+    }
+
+    #[inline]
+    pub fn wrapping_sub(&self, rhs: &Self) -> Self
+        ensures { result ≡ (self.now + specs.size LIMBS - rhs.now) % specs.size LIMBS }
+    {
+        self.borrowing_sub(rhs, 0).0
+    }
+
+    #[inline]
+    pub fn checked_sub(&self, rhs: &Self) -> Option<Self>
+        ensures { result ≡ cond (leb rhs.now self.now) (Some (self.now - rhs.now)) None }
+    {
+        let (difference, borrow) = self.borrowing_sub(rhs, 0);
+        if borrow == 0 { Some(difference) } else { None }
+    }
+
+    // ---- Multiplication
+
+    /// The product, as its lower and its upper half.
+    pub fn widening_mul(&self, rhs: &Self) -> (Self, Self)
+        ensures { result.0 ≡ self.now * rhs.now % specs.size LIMBS }
+        ensures high { result.1 ≡ self.now * rhs.now / specs.size LIMBS }
+    {
+        let count = digits::count(&self.limbs);
+        let mut wide = [[0; LIMBS]; 2];
+        let product = wide.as_flattened_mut();
+        digits::constant::multiply(product, &self.limbs, &rhs.limbs);
+        (Uint::of_slice(&product[..count]), Uint::of_slice(&product[count..]))
+    }
+
+    #[inline]
+    pub fn wrapping_mul(&self, rhs: &Self) -> Self
+        ensures { result ≡ self.now * rhs.now % specs.size LIMBS }
+    {
+        self.widening_mul(rhs).0
+    }
+
+    #[inline]
+    pub fn checked_mul(&self, rhs: &Self) -> Option<Self>
+        ensures {
+            result ≡ cond (ltb (self.now * rhs.now) (specs.size LIMBS)) (Some (self.now * rhs.now)) None
+        }
+    {
+        let (low, high) = self.widening_mul(rhs);
+        if high.is_zero() { Some(low) } else { None }
+    }
+
+    #[inline]
+    pub fn widening_square(&self) -> (Self, Self)
+        ensures { result.0 ≡ self.now * self.now % specs.size LIMBS }
+        ensures high { result.1 ≡ self.now * self.now / specs.size LIMBS }
+    {
+        self.widening_mul(self)
+    }
+
+    #[inline]
+    pub fn wrapping_square(&self) -> Self
+        ensures { result ≡ self.now * self.now % specs.size LIMBS }
+    {
+        self.wrapping_mul(self)
+    }
+
+    // ---- Bits
+
+    /// How many bits it takes: 0 for 0.
+    pub fn bits(&self) -> u32
+        ensures { specs.IsWidth result self.now }
+    {
+        // The Rust crate counts the bits of the type in a `u32`, so it has no larger types than this.
+        if LIMBS >= 1 << 26 {
+            handle_alloc_error(Layout::new::<u64>());
+        }
+        let mut trimmed = self.to_vec();
+        digits::trim(&mut trimmed);
+        digits::width(&trimmed) as u32
+    }
+
+    /// The same as `bits`, under the name that the crate now gives it.
+    #[inline]
+    pub fn bit_width(&self) -> u32
+        ensures { specs.IsWidth result self.now }
+    {
+        self.bits()
+    }
+
+    /// The bit at `index`, which is false past the top.
+    #[inline]
+    pub fn bit(&self, index: u32) -> bool
+        ensures { result ≡ specs.test_bit self.now index }
+    {
+        digits::has_bit(&self.limbs, index as u64)
+    }
+
+    /// `self * 2^shift`, cut to the limbs there are. The Rust crate panics when `shift` is not below the bits of
+    /// the type.
+    pub fn shl(&self, shift: u32) -> Self
+        requires { shift < 64 * LIMBS }
+        ensures { result ≡ self.now * 2 ^ shift % specs.size LIMBS }
+    {
+        let count = digits::count(&self.limbs);
+        let mut moved = digits::shifted_up(&self.limbs, shift as u64);
+        moved.resize(2 * count, 0);
+        Uint::of_slice(&moved[..count])
+    }
+
+    /// `self / 2^shift`. The Rust crate panics when `shift` is not below the bits of the type.
+    pub fn shr(&self, shift: u32) -> Self
+        requires { shift < 64 * LIMBS }
+        ensures { result ≡ self.now / 2 ^ shift }
+    {
+        Uint::of_digits(digits::shifted_down(&self.limbs, shift as u64))
+    }
+}

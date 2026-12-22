@@ -1,0 +1,243 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Making a number, and the arithmetic that wraps.
+from RattleGenerated.Prelude use ThisTarget
+mod Uint {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.crypto_bigint.crate.needs {𝓁} as needs
+from Rattle.crypto_bigint.specs.Lemmas.Values use
+    flat_zeros, greater_test, halves, less_test, shifted_fits, trimmed_short, resized, zero_test,
+    adds, below_size, borrow_step, carry_step, filled, first_of, low_limb, split, subs, value_first, value_ones,
+    value_zeros, width_bound
+from Rattle.crypto_bigint.specs.Lemmas.Words use words_are_digits, words_fit, words_fit_at
+from Rattle.digits.specs use AreDigits, AreZeros, value, weight
+from Rattle.digits.specs.Lemmas.Values use digits_replicate, found, value-nil, value-one, value_below-zero, value_past, weight-zero, weight_pos,
+    zeros_replicate
+from native.List use drop, length, length-replicate, replicate, take
+from native.Nat use add-mul-mod_self_right, mod-eq_of_lt
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- No limbs write 0.
+empty : (xs : List ℕ) → length xs ≡ 0 → value xs ≡ 0
+empty xs none = sym (value_past xs 0 (omega only (none))) ∙ value_below-zero xs
+
+pub uint-impl-Uint-LIMBS-of_digits-returns : needs.uint-impl-Uint-LIMBS-of_digits-returns-goal
+uint-impl-Uint-LIMBS-of_digits-returns generics known =
+    let (fit, small, trimmed) = known.requires in
+    let made = filled fit trimmed small known.resize.ensures.value in
+    grind (made, known.of_slice.ensures.value)
+
+pub uint-impl-Uint-LIMBS-zero-returns : needs.uint-impl-Uint-LIMBS-zero-returns-goal
+uint-impl-Uint-LIMBS-zero-returns generics known = grind (value_zeros generics.LIMBS)
+
+pub uint-impl-Uint-LIMBS-max-returns : needs.uint-impl-Uint-LIMBS-max-returns-goal
+uint-impl-Uint-LIMBS-max-returns generics known = grind (value_ones generics.LIMBS)
+
+pub uint-impl-Uint-LIMBS-from_u64-returns : needs.uint-impl-Uint-LIMBS-from_u64-returns-goal
+uint-impl-Uint-LIMBS-from_u64-returns generics known =
+    elim known.if-not-is_empty.branch [
+      inl way ↦
+        let long : 0 < generics.LIMBS = grind (known.is_empty.ensures.value, way.if-not-is_empty.is) in
+        grind (way.limbs-is, first_of generics.LIMBS known.args.n long known.ranges.n)
+    | inr way ↦
+        let none : generics.LIMBS ≡ 0 = grind (known.is_empty.ensures.value, way.if-not-is_empty.is) in
+        grind (way.limbs-is, value_zeros generics.LIMBS, none, weight-zero)
+    ]
+
+pub uint-impl-Uint-LIMBS-is_odd-returns : needs.uint-impl-Uint-LIMBS-is_odd-returns-goal
+uint-impl-Uint-LIMBS-is_odd-returns generics known =
+    let xs = known.fields_of-self.limbs in
+    elim known.after-if-not-is_empty.branch [
+      inl way ↦
+        let at = found xs way.element-self-limbs.is in
+        let low = low_limb xs at.0 in
+        grind (low, at.1, way.if-limbs-eq1.is, way.value-is, known.fields_of-self.is)
+    | inr way ↦
+        elim way.not-then-not-is_empty.branch [
+          inl inner ↦
+            let none = empty xs (grind (known.is_empty.ensures.value, inner.if-not-is_empty.is)) in
+            grind (none, way.value-is, known.fields_of-self.is)
+        | inr inner ↦
+            let at = found xs inner.element-self-limbs.is in
+            let low = low_limb xs at.0 in
+            grind (low, at.1, inner.if-limbs-eq1.is, way.value-is, known.fields_of-self.is)
+        ]
+    ]
+
+pub uint-impl-Uint-LIMBS-carrying_add-returns-then-is_empty :
+    needs.uint-impl-Uint-LIMBS-carrying_add-returns-then-is_empty-goal
+uint-impl-Uint-LIMBS-carrying_add-returns-then-is_empty generics known =
+    let a = empty known.fields_of-self.limbs (grind (known.is_empty.ensures.value, known.if-is_empty.is,
+      known.ranges-fields_of-self.self-limbs-length)) in
+    let b = empty known.fields_of-rhs.limbs (grind (known.is_empty-then-is_empty.ensures.value,
+      known.if-is_empty-then-is_empty.is, known.ranges-fields_of-rhs.rhs-limbs-length)) in
+    let none : generics.LIMBS ≡ 0 = grind (known.is_empty.ensures.value, known.if-is_empty.is,
+      known.ranges-fields_of-self.self-limbs-length) in
+    grind (a, b, none, weight-zero, known.fields_of-self.is, known.fields_of-rhs.is)
+
+pub uint-impl-Uint-LIMBS-carrying_add-returns-then-is_empty-clause-carry :
+    needs.uint-impl-Uint-LIMBS-carrying_add-returns-then-is_empty-clause-carry-goal
+uint-impl-Uint-LIMBS-carrying_add-returns-then-is_empty-clause-carry generics known =
+    let a = empty known.fields_of-self.limbs (grind (known.is_empty.ensures.value, known.if-is_empty.is,
+      known.ranges-fields_of-self.self-limbs-length)) in
+    let b = empty known.fields_of-rhs.limbs (grind (known.is_empty-then-is_empty.ensures.value,
+      known.if-is_empty-then-is_empty.is, known.ranges-fields_of-rhs.rhs-limbs-length)) in
+    let none : generics.LIMBS ≡ 0 = grind (known.is_empty.ensures.value, known.if-is_empty.is,
+      known.ranges-fields_of-self.self-limbs-length) in
+    grind (a, b, none, weight-zero, known.fields_of-self.is, known.fields_of-rhs.is)
+
+pub uint-impl-Uint-LIMBS-checked_add-returns : needs.uint-impl-Uint-LIMBS-checked_add-returns-goal
+uint-impl-Uint-LIMBS-checked_add-returns generics known =
+    let positive = weight_pos generics.LIMBS in
+    grind (below_size {s = known.args.self.now + known.args.rhs.now} positive, mod-eq_of_lt,
+      known.carrying_add-sum.ensures)
+
+pub uint-impl-Uint-LIMBS-checked_sub-returns : needs.uint-impl-Uint-LIMBS-checked_sub-returns-goal
+uint-impl-Uint-LIMBS-checked_sub-returns generics known =
+    let positive = weight_pos generics.LIMBS in
+    let ensures = known.borrowing_sub-difference.ensures in
+    let a = known.args.self.now in
+    let b = known.args.rhs.now in
+    let w = weight generics.LIMBS in
+    let exact : b ≤ a → (a + w - (b + 0 / 2 ^ 63)) % w ≡ a - b =
+      λ le. ap (λ it. it % w) {y = (a - b) + 1 * w} (omega only (le)) ∙ add-mul-mod_self_right (a - b) 1 w
+        ∙ mod-eq_of_lt (omega only (ensures.fits)) in
+    grind (ensures.value, ensures.borrow, exact)
+
+pub uint-impl-Uint-LIMBS-checked_mul-returns : needs.uint-impl-Uint-LIMBS-checked_mul-returns-goal
+uint-impl-Uint-LIMBS-checked_mul-returns generics known =
+    let positive = weight_pos generics.LIMBS in
+    grind (below_size {s = known.args.self.now * known.args.rhs.now} positive, mod-eq_of_lt,
+      known.widening_mul-low.ensures, known.is_zero.ensures.value)
+
+pub uint-impl-Uint-LIMBS-bits-cast-result : needs.uint-impl-Uint-LIMBS-bits-cast-result-goal
+uint-impl-Uint-LIMBS-bits-cast-result generics known =
+    let (_, _, same) = known.trim.ensures.value in
+    let (_, is, small) = known.to_vec-trimmed.ensures.value in
+    let bound = width_bound generics.LIMBS known.width.ensures.value
+      (grind (same, is, small, known.deref.ensures.value)) in
+    omega only (bound, known.if.is)
+
+
+pub uint-impl-Uint-LIMBS-shl-returns : needs.uint-impl-Uint-LIMBS-shl-returns-goal
+uint-impl-Uint-LIMBS-shl-returns generics known =
+    let count = known.count-count.ensures.value in
+    let n = known.count-count.result in
+    let (fit, trimmed, is) = known.shifted_up-moved.ensures.value in
+    let a = known.args.self.now in
+    let self_fits : a < weight n = grind (words_fit {𝓁} known.fields_of-self.limbs
+      known.ranges-fields_of-self.self-limbs-items, known.fields_of-self.is, count) in
+    let wide_fits = shifted_fits {s = known.args.shift} self_fits (grind (known.requires, count, known.ranges-fields_of-self.self-limbs-length)) in
+    let short = trimmed_short known.shifted_up-moved.result (2 * n) trimmed (grind (is, wide_fits)) in
+    let (new_fit, new_long, same) = resized fit short known.resize.ensures.value in
+    let xs = known.deref.result.now in
+    let elems : xs ≡ known.borrow-resize.new = grind (known.deref.ensures.value) in
+    let parts = halves xs n (a * 2 ^ known.args.shift) (subst AreDigits (sym elems) new_fit)
+      (grind (elems, new_long)) (grind (elems, same, is, known.fields_of-self.is)) in
+    grind (parts.0, count, known.ranges-fields_of-self.self-limbs-length, known.index.ensures.value,
+      known.of_slice.ensures.value)
+
+-- ---- Answers that only read their words
+
+pub uint-impl-Uint-LIMBS-is_zero-subtract-requires-clause-are_digits :
+    needs.uint-impl-Uint-LIMBS-is_zero-subtract-requires-clause-are_digits-goal
+uint-impl-Uint-LIMBS-is_zero-subtract-requires-clause-are_digits generics known =
+    (digits_replicate generics.LIMBS (omega only),
+      words_are_digits {𝓁} known.fields_of-self.limbs known.ranges-fields_of-self.self-limbs-items)
+
+pub uint-impl-Uint-LIMBS-is_zero-returns : needs.uint-impl-Uint-LIMBS-is_zero-returns-goal
+uint-impl-Uint-LIMBS-is_zero-returns generics known =
+    let n = generics.LIMBS in
+    let xs = known.fields_of-self.limbs in
+    let rest = known.borrow-subtract.new in
+    let r = known.subtract.result in
+    let long : length (replicate n 0) ≡ n = length-replicate {A = ℕ} n 0 in
+    let is : value rest + value xs ≡ 0 + cond r (weight n) 0 =
+      known.subtract.ensures.unnamed-2 ∙ ap (λ it. it + cond r (weight (length {A = ℕ} (replicate n 0))) 0) (value_zeros n)
+        ∙ ap (λ k. 0 + cond r (weight k) 0) long in
+    let done = zero_test r (words_fit_at {𝓁} xs n known.ranges-fields_of-self.self-limbs-length
+        known.ranges-fields_of-self.self-limbs-items)
+      (words_fit_at {𝓁} rest n known.ranges-returned-rest.rest-length known.ranges-returned-rest.rest-items) is in
+    grind only (done, known.fields_of-self.is)
+
+pub traits-impl-Ord-for-Uint-LIMBS-cmp-subtract-unequal-requires-clause-are_digits :
+    needs.traits-impl-Ord-for-Uint-LIMBS-cmp-subtract-unequal-requires-clause-are_digits-goal
+traits-impl-Ord-for-Uint-LIMBS-cmp-subtract-unequal-requires-clause-are_digits generics known =
+    (digits_replicate generics.LIMBS (omega only),
+      words_are_digits {𝓁} known.borrow-subtract.new known.ranges-returned-apart.apart-items)
+
+pub traits-impl-Ord-for-Uint-LIMBS-cmp-returns : needs.traits-impl-Ord-for-Uint-LIMBS-cmp-returns-goal
+traits-impl-Ord-for-Uint-LIMBS-cmp-returns generics known =
+    let n = generics.LIMBS in
+    let xs = known.fields_of-self.limbs in
+    let ys = known.fields_of-other.limbs in
+    let d = known.borrow-subtract.new in
+    let e = known.borrow-subtract-2.new in
+    let r = known.subtract-less.result in
+    let u = known.subtract-unequal.result in
+    let a_fits = words_fit_at {𝓁} xs n known.ranges-fields_of-self.self-limbs-length
+      known.ranges-fields_of-self.self-limbs-items in
+    let b_fits = words_fit_at {𝓁} ys n known.ranges-fields_of-other.other-limbs-length
+      known.ranges-fields_of-other.other-limbs-items in
+    let d_fits = words_fit_at {𝓁} d n known.ranges-returned-apart.apart-length known.ranges-returned-apart.apart-items in
+    let e_fits = words_fit_at {𝓁} e n known.ranges-returned-rest.rest-length known.ranges-returned-rest.rest-items in
+    let less_is : value d + value ys ≡ value xs + cond r (weight n) 0 =
+      known.subtract-less.ensures.unnamed-2 ∙ ap (λ k. value xs + cond r (weight k) 0)
+        known.ranges-fields_of-self.self-limbs-length in
+    let rest_is : value e + value d ≡ 0 + cond u (weight n) 0 =
+      known.subtract-unequal.ensures.unnamed-2 ∙ ap (λ it. it + cond u (weight (length {A = ℕ} (replicate n 0))) 0) (value_zeros n)
+        ∙ ap (λ k. 0 + cond u (weight k) 0) (length-replicate {A = ℕ} n 0) in
+    let r_test = less_test r a_fits b_fits d_fits less_is in
+    elim known.if-less.branch [
+      inl way ↦ grind (way.if-less.is, way.value-is, r_test, known.fields_of-self.is, known.fields_of-other.is)
+    | inr way ↦
+        let kept : value d + value ys ≡ value xs + cond false (weight n) 0 =
+          subst (λ b. value d + value ys ≡ value xs + cond b (weight n) 0) way.if-less.is less_is in
+        let u_test = greater_test u a_fits b_fits d_fits e_fits kept rest_is in
+        elim way.if-unequal.branch [
+          inl inner ↦
+            grind (way.if-less.is, way.value-is, inner.if-unequal.is, inner.value-is, r_test, u_test,
+              known.fields_of-self.is, known.fields_of-other.is)
+        | inr inner ↦
+            grind (way.if-less.is, way.value-is, inner.if-unequal.is, inner.value-is, r_test, u_test,
+              known.fields_of-self.is, known.fields_of-other.is)
+        ]
+    ]
+
+-- ---- Products on the stack
+
+pub uint-impl-Uint-LIMBS-widening_mul-multiply-requires-clause-zeros :
+    needs.uint-impl-Uint-LIMBS-widening_mul-multiply-requires-clause-zeros-goal
+uint-impl-Uint-LIMBS-widening_mul-multiply-requires-clause-zeros generics known =
+    subst AreZeros (sym known.as_flattened_mut-product.ensures.before) (flat_zeros 2 generics.LIMBS)
+
+pub uint-impl-Uint-LIMBS-widening_mul-returns : needs.uint-impl-Uint-LIMBS-widening_mul-returns-goal
+uint-impl-Uint-LIMBS-widening_mul-returns generics known =
+    let (fit, long) = known.multiply.ensures.keeps in
+    let old_long : length known.as_flattened_mut-product.result.old ≡ 2 * known.count-count.result =
+      known.as_flattened_mut-product.ensures.len
+        ∙ ap (λ k. k * generics.LIMBS) (length-replicate {A = List ℕ} 2 (replicate generics.LIMBS 0))
+        ∙ omega only (known.count-count.ensures.value, known.ranges-fields_of-self.self-limbs-length) in
+    let parts = halves known.borrow-multiply.new known.count-count.result (known.args.self.now * known.args.rhs.now) fit
+      (omega only (long, old_long))
+      (grind (known.multiply.ensures.unnamed-2, known.fields_of-self.is, known.fields_of-rhs.is)) in
+    grind (parts.0, known.count-count.ensures.value, known.ranges-fields_of-self.self-limbs-length,
+      known.index.ensures.value, known.of_slice.ensures.value)
+
+pub uint-impl-Uint-LIMBS-widening_mul-returns-clause-high : needs.uint-impl-Uint-LIMBS-widening_mul-returns-clause-high-goal
+uint-impl-Uint-LIMBS-widening_mul-returns-clause-high generics known =
+    let (fit, long) = known.multiply.ensures.keeps in
+    let old_long : length known.as_flattened_mut-product.result.old ≡ 2 * known.count-count.result =
+      known.as_flattened_mut-product.ensures.len
+        ∙ ap (λ k. k * generics.LIMBS) (length-replicate {A = List ℕ} 2 (replicate generics.LIMBS 0))
+        ∙ omega only (known.count-count.ensures.value, known.ranges-fields_of-self.self-limbs-length) in
+    let parts = halves known.borrow-multiply.new known.count-count.result (known.args.self.now * known.args.rhs.now) fit
+      (omega only (long, old_long))
+      (grind (known.multiply.ensures.unnamed-2, known.fields_of-self.is, known.fields_of-rhs.is)) in
+    grind (parts.1, known.count-count.ensures.value, known.ranges-fields_of-self.self-limbs-length,
+      known.index-2.ensures.value, known.of_slice-2.ensures.value)

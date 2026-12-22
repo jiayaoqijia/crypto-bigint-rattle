@@ -1,0 +1,19 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget, ◌%◌, ◌^◌
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use power_mod-returns-goal
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- The power stands for `base ^ exponent`, and `retrieve` gives that modulo the modulus.
+pub power_mod-returns {𝓁} : power_mod-returns-goal {𝓁}
+power_mod-returns known =
+    let x = known.args.base.now in
+    let e = known.args.exponent.now in
+    let (same, stands) = known.new-form.ensures.value in
+    known.retrieve.ensures.value (x ^ e) (known.pow.ensures.unnamed-2 x stands)
+      ∙ ap (λ it. x ^ e % it) (known.pow.ensures.value ∙ same ∙ known.new_vartime-params.ensures.value)

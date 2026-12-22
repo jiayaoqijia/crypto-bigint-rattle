@@ -1,0 +1,48 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Comparing.
+
+use std::cmp::Ordering;
+
+use crate::Uint;
+
+impl<const LIMBS: usize> PartialEq for Uint<LIMBS> {
+    ghost eq = { λ x y. specs.cmp.is_eq (specs.cmp.nat_cmp x y) };
+
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl<const LIMBS: usize> Eq for Uint<LIMBS> {}
+
+impl<const LIMBS: usize> PartialOrd for Uint<LIMBS> {
+    ghost partial_cmp = { λ x y. Some (specs.cmp.nat_cmp x y) };
+
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<const LIMBS: usize> Ord for Uint<LIMBS> {
+    ghost cmp = { specs.cmp.nat_cmp };
+
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        let mut apart = self.limbs;
+        let less = digits::constant::subtract(&mut apart, &other.limbs);
+        let mut rest = [0; LIMBS];
+        let unequal = digits::constant::subtract(&mut rest, &apart);
+        // Only the answer is branched on.
+        if less {
+            Ordering::Less
+        } else if unequal {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+}

@@ -1,0 +1,19 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Encoding
+pub mod Modular
+pub mod Monty
+pub mod Uint
+pub from Rattle.crypto_bigint.crate.proofs.Encoding use *
+pub from Rattle.crypto_bigint.crate.proofs.Modular use *
+pub from Rattle.crypto_bigint.crate.proofs.Monty use *
+pub from Rattle.crypto_bigint.crate.proofs.Uint use *
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.crypto_bigint.specs.Lemmas.Words use word_fits, words_fit
+
+pub ruleset default_tactic = (auto, word_fits, words_fit)

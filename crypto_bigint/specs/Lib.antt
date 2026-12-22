@@ -1,0 +1,29 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `Uint<LIMBS>` and the Montgomery form do. A clause sees a `Uint<LIMBS>` as the natural number that its limbs
+-- write in base 2^64, the lowest limb first. Each such number is below `size LIMBS`, which is 2^(64 * LIMBS).
+
+pub mod Lemmas
+pub use Rattle.core.specs.Traits.Cmp as cmp
+pub from Rattle.digits.specs use
+    AreDigits, IsTrimmed, IsWidth, highest_first, lowest_first, test_bit, value, value_below, weight
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Path use ◌≡◌
+
+-- 2^(64 * limbs), one more than the largest number with so many limbs. `weight` is `(2 ^ 64) ^ limbs`.
+abbrev pub size : ℕ → ℕ
+size limbs = weight limbs
+
+-- ---- The Montgomery form, with R = size limbs
+
+-- What the parameters of an odd modulus hold.
+abbrev pub AreParams : (limbs modulus one r2 inverse : ℕ) → Type 0
+AreParams limbs modulus one r2 inverse =
+    (modulus % 2 ≡ 1) × (modulus < size limbs)
+    × (one ≡ size limbs % modulus) × (r2 ≡ size limbs * size limbs % modulus)
+    × ((modulus * inverse + 1) % 2 ^ 64 ≡ 0)
+
+-- A form, as the pair of what it keeps and its modulus, stands for `x`: it keeps `x * R % modulus`.
+abbrev pub Represents : (limbs : ℕ) → ℕ × ℕ → ℕ → Type 0
+Represents limbs form x = form.0 ≡ x * size limbs % form.1

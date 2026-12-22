@@ -1,0 +1,50 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Unsigned integers of a fixed number of 64-bit limbs, with the interface of the Rust crate `crypto-bigint`:
+//! `Uint<LIMBS>`, arithmetic that wraps or is checked, arithmetic modulo a number, and the Montgomery form.
+//!
+//! A clause sees a `Uint<LIMBS>` as the natural number that it writes, below `specs.size LIMBS`, which is
+//! 2^(64 * LIMBS). The loops on limbs are in the package `digits`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod encoding;
+mod modular;
+mod monty;
+mod traits;
+mod uint;
+mod wrappers;
+
+pub use monty::{FixedMontyForm, FixedMontyParams};
+pub use wrappers::{NonZero, Odd};
+
+use std::marker::Model;
+
+/// A number below 2^(64 * LIMBS), as limbs of 64 bits, the lowest first.
+#[derive(Clone, Copy)]
+pub struct Uint<const LIMBS: usize> {
+    pub(crate) limbs: [u64; LIMBS],
+}
+
+impl<const LIMBS: usize> Model for Uint<LIMBS> {
+    ghost Value = { ℕ };
+    ghost Uint = { λ limbs. specs.value limbs };
+}
+
+pub type U64 = Uint<1>;
+pub type U128 = Uint<2>;
+pub type U192 = Uint<3>;
+pub type U256 = Uint<4>;
+pub type U384 = Uint<6>;
+pub type U448 = Uint<7>;
+pub type U512 = Uint<8>;
+pub type U576 = Uint<9>;
+pub type U768 = Uint<12>;
+pub type U1024 = Uint<16>;
+pub type U1536 = Uint<24>;
+pub type U2048 = Uint<32>;
+pub type U3072 = Uint<48>;
+pub type U4096 = Uint<64>;
+pub type U8192 = Uint<128>;

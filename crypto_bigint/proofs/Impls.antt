@@ -1,0 +1,34 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws of comparing, which are those of the natural numbers.
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+use Rattle.core.specs.Traits.Cmp as cmp
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub traits-impl-PartialEq-for-Uint-LIMBS-laws : (limbs : ℕ) → cmp.IsPartialEquivalence λ x y. cmp.is_eq (cmp.nat_cmp x y)
+traits-impl-PartialEq-for-Uint-LIMBS-laws _ = partial_laws.of_ties laws.nat_total
+
+pub traits-impl-Eq-for-Uint-LIMBS-laws : (limbs : ℕ) → cmp.IsEquivalence λ x y. cmp.is_eq (cmp.nat_cmp x y)
+traits-impl-Eq-for-Uint-LIMBS-laws _ = laws.ties laws.nat_total
+
+pub traits-impl-PartialOrd-for-Uint-LIMBS-laws :
+    (limbs : ℕ) → cmp.IsPartialOrder (λ x y. cmp.is_eq (cmp.nat_cmp x y)) λ x y. some (cmp.nat_cmp x y)
+traits-impl-PartialOrd-for-Uint-LIMBS-laws _ = partial_laws.of_total laws.nat_total
+
+pub traits-impl-Ord-for-Uint-LIMBS-total : (limbs : ℕ) → cmp.IsTotalOrder cmp.nat_cmp
+traits-impl-Ord-for-Uint-LIMBS-total _ = laws.nat_total
+
+pub traits-impl-Ord-for-Uint-LIMBS-matches_partial_cmp :
+    (limbs : ℕ) (x y : ℕ) → some (cmp.nat_cmp x y) ≡ some (cmp.nat_cmp x y)
+traits-impl-Ord-for-Uint-LIMBS-matches_partial_cmp _ = λ _ _. refl
+
+pub traits-impl-Ord-for-Uint-LIMBS-matches_eq :
+    (limbs : ℕ) (x y : ℕ) → cmp.is_eq (cmp.nat_cmp x y) ≡ cmp.is_eq (cmp.nat_cmp x y)
+traits-impl-Ord-for-Uint-LIMBS-matches_eq _ = λ _ _. refl

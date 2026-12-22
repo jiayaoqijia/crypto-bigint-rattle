@@ -1,0 +1,95 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Division, and arithmetic modulo a number.
+
+use crate::{NonZero, Uint};
+
+impl<const LIMBS: usize> Uint<LIMBS> {
+    /// The quotient and the remainder.
+    pub fn div_rem_vartime(&self, rhs: &NonZero<LIMBS>) -> (Self, Self)
+        ensures quotient { result.0 ≡ self.now / rhs.now }
+        ensures remainder { result.1 ≡ self.now % rhs.now }
+    {
+        let mut divisor = rhs.value.to_vec();
+        digits::trim(&mut divisor);
+        let (quotient, rest) = digits::div_rem(&self.limbs, &divisor);
+        (Uint::of_digits(quotient), Uint::of_digits(rest))
+    }
+
+    #[inline]
+    pub fn rem_vartime(&self, rhs: &NonZero<LIMBS>) -> Self
+        ensures { result ≡ self.now % rhs.now }
+    {
+        self.div_rem_vartime(rhs).1
+    }
+
+    /// The remainder of the product of two numbers of `LIMBS` limbs, which has twice as many.
+    pub(crate) fn rem_of_product(&self, rhs: &Self, p: &NonZero<LIMBS>) -> Self
+        ensures { result ≡ self.now * rhs.now % p.now }
+    {
+        let count = digits::count(&self.limbs);
+        let mut wide = vec![0; 2 * count];
+        digits::multiply(&mut wide, &self.limbs, &rhs.limbs);
+        let mut divisor = p.value.to_vec();
+        digits::trim(&mut divisor);
+        let (_, rest) = digits::div_rem(&wide, &divisor);
+        Uint::of_digits(rest)
+    }
+
+    /// `(self + rhs) % p`. As in the Rust crate, the sum must be below `2 * p`.
+    pub fn add_mod(&self, rhs: &Self, p: &NonZero<LIMBS>) -> Self
+        requires { self.now + rhs.now < 2 * p.now }
+        ensures { result ≡ (self.now + rhs.now) % p.now }
+    {
+        let (sum, carry) = self.carrying_add(rhs, 0);
+        let mut out = sum.limbs;
+        digits::settle(&mut out, carry != 0, &p.value.limbs);
+        Uint { limbs: out }
+    }
+
+    /// `(self + self) % p`, for `self` below `p`.
+    #[inline]
+    pub fn double_mod(&self, p: &NonZero<LIMBS>) -> Self
+        requires { self.now < p.now }
+        ensures { result ≡ (self.now + self.now) % p.now }
+    {
+        self.add_mod(self, p)
+    }
+
+    /// `(self - rhs) % p`, with the remainder taken in the natural numbers. As in the Rust crate, the difference
+    /// must be above `-p` and below `p`.
+    pub fn sub_mod(&self, rhs: &Self, p: &NonZero<LIMBS>) -> Self
+        requires { (self.now < rhs.now + p.now) × (rhs.now < self.now + p.now) }
+        ensures { result ≡ (self.now + p.now - rhs.now) % p.now }
+    {
+        let (difference, borrow) = self.borrowing_sub(rhs, 0);
+        let mut out = difference.limbs;
+        digits::constant::add_masked(&mut out, &p.value.limbs, borrow);
+        Uint { limbs: out }
+    }
+
+    /// `(p - self) % p`, for `self` below `p`.
+    #[inline]
+    pub fn neg_mod(&self, p: &NonZero<LIMBS>) -> Self
+        requires { self.now < p.now }
+        ensures { result ≡ (p.now - self.now) % p.now }
+    {
+        Uint::zero().sub_mod(self, p)
+    }
+
+    /// `self * rhs % p`, for any two numbers.
+    #[inline]
+    pub fn mul_mod_vartime(&self, rhs: &Self, p: &NonZero<LIMBS>) -> Self
+        ensures { result ≡ self.now * rhs.now % p.now }
+    {
+        self.rem_of_product(rhs, p)
+    }
+
+    #[inline]
+    pub fn square_mod_vartime(&self, p: &NonZero<LIMBS>) -> Self
+        ensures { result ≡ self.now * self.now % p.now }
+    {
+        self.rem_of_product(self, p)
+    }
+}

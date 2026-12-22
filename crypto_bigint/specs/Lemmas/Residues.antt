@@ -1,0 +1,76 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Rests modulo a number, as the Montgomery form uses them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.digits.specs use value, value_below, weight
+from Rattle.digits.specs.Lemmas.Moduli use cancel
+from Rattle.digits.specs.Lemmas.Values use value-append, value-one, weight-one, weight_in_bits
+from native.List use get_or, length
+from native.Nat use
+    add-mod, add-mod-mod, add-mul-mod_self_right, div-add-mod', mod-add-mod, mod-eq_of_lt, mod-lt, mod-mod,
+    mod-eq-sub-mod, mod-mul-mod, mod_self, mul-mod-mod, mul-mod_right
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Two rests that add up to a multiple of `m`.
+pub complement : {u b m : ℕ} → u < m → b < m → (u + b) % m ≡ 0 → u ≡ (m - b) % m
+complement {u} {b} {m} u_small b_small none =
+    let cases : (u + b < m) ⊎ (m ≤ u + b) = omega only in
+    elim cases [
+      inl less ↦
+        let zeros : u + b ≡ 0 = sym (mod-eq_of_lt less) ∙ none in
+        omega only (zeros, ap (λ k. (m - k) % m) {x = b} {y = 0} (omega only (zeros)),
+          ap (λ k. k % m) {x = m - 0} {y = m} (omega only), mod_self m)
+    | inr more ↦
+        let down : (u + b) % m ≡ u + b - m = mod-eq-sub-mod more ∙ mod-eq_of_lt (omega only (u_small, b_small)) in
+        let whole : u + b ≡ m = omega only (down, none, more) in
+        sym (mod-eq_of_lt (omega only (whole, u_small))) ∙ ap (λ k. k % m) (omega only (whole))
+    ]
+
+-- The rest of a sum of rests.
+pub rest_add : {a b m r x y : ℕ} → a ≡ x * r % m → b ≡ y * r % m → (a + b) % m ≡ (x + y) * r % m
+rest_add {a} {b} {m} {r} {x} {y} a_is b_is =
+    ap (λ it. it % m) (ap (λ it. it + b) a_is ∙ ap (λ it. x * r % m + it) b_is)
+      ∙ sym (add-mod (x * r) (y * r) m) ∙ ap (λ it. it % m) (omega only)
+
+-- `m - c % m` and `c` together make a multiple of `m`.
+pub rest_sub : {a b m r x y : ℕ} → 0 < m → a ≡ x * r % m → b ≡ y * r % m
+    → (a + m - b) % m ≡ (x + m - y % m) * r % m
+rest_sub {a} {b} {m} {r} {x} {y} positive a_is b_is =
+    let y' = y % m in
+    let small_y : y' < m = mod-lt y positive in
+    let c = (m - y') * r in
+    let b_low : b ≡ y' * r % m = b_is ∙ sym (mod-mul-mod y r m) in
+    let b_small : b < m = subst (λ it. it < m) (sym b_is) (mod-lt (y * r) positive) in
+    let whole : c + y' * r ≡ m * r = grind only (small_y) in
+    let none : (c % m + b) % m ≡ 0 =
+      ap (λ it. (c % m + it) % m) b_low ∙ sym (add-mod c (y' * r) m) ∙ ap (λ it. it % m) whole ∙ mul-mod_right m r in
+    let c_is : c % m ≡ (m - b) % m = complement (mod-lt c positive) b_small none in
+    let left : (a + m - b) % m ≡ (a + (m - b)) % m = ap (λ it. it % m) (omega only (b_small)) in
+    let cut : x + m - y' ≡ x + (m - y') = omega only (small_y) in
+    left ∙ sym (add-mod-mod a (m - b) m) ∙ ap (λ it. (a + it) % m) (sym c_is) ∙ add-mod-mod a c m
+      ∙ ap (λ it. (it + c) % m) a_is ∙ mod-add-mod (x * r) m c ∙ ap (λ it. it % m) (omega only)
+      ∙ ap (λ it. it * r % m) (sym cut)
+
+-- What a power of two cancels under an odd modulus, for a number below the modulus.
+pub cancelled : {m t z : ℕ} (j : ℕ) → m % 2 ≡ 1 → t < m → t * 2 ^ j % m ≡ z * 2 ^ j % m → t ≡ z % m
+cancelled {m} {t} {z} j odd small same = sym (mod-eq_of_lt small) ∙ cancel j t z odd same
+
+-- Two numbers with the same lowest 64 bits have the same inverse there.
+pub same_low : {m n inverse : ℕ} → m % 2 ^ 64 ≡ n % 2 ^ 64
+    → (m * inverse + 1) % 2 ^ 64 ≡ (n * inverse + 1) % 2 ^ 64
+same_low {m} {n} {inverse} same =
+    sym (mod-add-mod (m * inverse) (2 ^ 64) 1) ∙ ap (λ it. (it + 1) % 2 ^ 64) (sym (mod-mul-mod m inverse (2 ^ 64)))
+      ∙ ap (λ it. (it * inverse % 2 ^ 64 + 1) % 2 ^ 64) same
+      ∙ ap (λ it. (it + 1) % 2 ^ 64) (mod-mul-mod n inverse (2 ^ 64)) ∙ mod-add-mod (n * inverse) (2 ^ 64) 1
+
+-- The lowest limb is the number modulo 2^64.
+pub low_word : (xs : List ℕ) → (get_or xs 0 0 < 2 ^ 64) → value xs % 2 ^ 64 ≡ get_or xs 0 0 % 2 ^ 64
+unfolding get_or length value_below weight
+low_word [] _ = refl
+low_word (x ∷ rest) _ =
+    let whole : value (x ∷ rest) ≡ x + value rest * 2 ^ 64 =
+      value-append [ x ] rest ∙ omega only (value-one x, weight-one) in
+    ap (λ it. it % 2 ^ 64) whole ∙ add-mul-mod_self_right x (value rest) (2 ^ 64)

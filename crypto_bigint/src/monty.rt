@@ -1,0 +1,213 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Arithmetic modulo an odd number in Montgomery's form. With `R = 2^(64 * LIMBS)`, a number `x` is kept as
+//! `x * R % modulus`, so that a product needs no division.
+//!
+//! A clause sees a `FixedMontyForm` as the pair of what is kept and the modulus. `specs.Represents` says which
+//! numbers it stands for: all those that are the same modulo the modulus.
+
+use std::marker::Model;
+
+use crate::{Odd, Uint};
+
+ghost { from native.Bool use eqb };
+
+/// What the Montgomery form needs of an odd modulus: `R % modulus`, `R * R % modulus`, and the number that makes
+/// the lowest limb of a product with the modulus end in 64 zeros.
+#[derive(Clone, Copy)]
+pub struct FixedMontyParams<const LIMBS: usize> {
+    modulus: Odd<LIMBS>,
+    one: Uint<LIMBS>,
+    r2: Uint<LIMBS>,
+    mod_neg_inv: u64,
+    ghost holds: { specs.AreParams LIMBS modulus one r2 mod_neg_inv },
+}
+
+impl<const LIMBS: usize> Model for FixedMontyParams<LIMBS> {
+    ghost Value = { ℕ };
+    ghost FixedMontyParams = { λ modulus one r2 mod_neg_inv. modulus };
+}
+
+/// A number modulo an odd number, as `x * R % modulus`.
+#[derive(Clone, Copy)]
+pub struct FixedMontyForm<const LIMBS: usize> {
+    montgomery_form: Uint<LIMBS>,
+    params: FixedMontyParams<LIMBS>,
+    ghost below: { montgomery_form < params },
+}
+
+impl<const LIMBS: usize> Model for FixedMontyForm<LIMBS> {
+    ghost Value = { ℕ × ℕ };
+    ghost FixedMontyForm = { λ montgomery_form params. (montgomery_form, params) };
+}
+
+impl<const LIMBS: usize> FixedMontyParams<LIMBS> {
+    pub fn new_vartime(modulus: Odd<LIMBS>) -> Self
+        ensures { result ≡ modulus }
+    {
+        let m = modulus.value;
+        let count = digits::count(&m.limbs);
+        let inverse = digits::inverse_of(m.limbs[0]);
+        let mut trimmed = m.to_vec();
+        digits::trim(&mut trimmed);
+        let one = Uint::from_u64(1).shifted_rem(&trimmed, count);
+        let r2 = one.shifted_rem(&trimmed, count);
+        FixedMontyParams { modulus, one, r2, mod_neg_inv: inverse }
+    }
+
+    #[inline]
+    pub fn modulus(&self) -> Odd<LIMBS>
+        ensures { result ≡ self.now }
+    {
+        self.modulus
+    }
+}
+
+impl<const LIMBS: usize> Uint<LIMBS> {
+    /// `self * R % modulus`, for a modulus whose digits have no zeros at the top.
+    fn shifted_rem(&self, modulus: &[u64], count: usize) -> Self
+        requires digits { specs.AreDigits modulus.now × specs.IsTrimmed modulus.now × (0 < specs.value modulus.now) }
+        requires fits { (specs.value modulus.now < specs.size LIMBS) × (count ≡ LIMBS) × (count ≤ 2 ^ 57) }
+        ensures { result ≡ self.now * specs.size LIMBS % specs.value modulus.now }
+    {
+        let moved = digits::shifted_up(&self.limbs, 64 * count as u64);
+        let (_, rest) = digits::div_rem(&moved, modulus);
+        Uint::of_digits(rest)
+    }
+}
+
+impl<const LIMBS: usize> FixedMontyForm<LIMBS> {
+    /// What stands for `integer`, which may be as large as the type allows.
+    pub fn new(integer: &Uint<LIMBS>, params: &FixedMontyParams<LIMBS>) -> Self
+        ensures { (result.1 ≡ params.now) × specs.Represents LIMBS result integer.now }
+    {
+        let m = &params.modulus.value;
+        let count = digits::count(&m.limbs);
+        let mut wide = [[0; LIMBS]; 2];
+        let product = wide.as_flattened_mut();
+        digits::constant::multiply(product, &integer.limbs, &params.r2.limbs);
+        digits::reduce(product, &m.limbs, params.mod_neg_inv);
+        FixedMontyForm { montgomery_form: Uint::of_slice(&product[count..]), params: *params }
+    }
+
+    /// The number below the modulus that this stands for.
+    pub fn retrieve(&self) -> Uint<LIMBS>
+        ensures { (x : ℕ) → specs.Represents LIMBS self.now x → result ≡ x % self.now.1 }
+    {
+        let m = &self.params.modulus.value;
+        let count = digits::count(&m.limbs);
+        let mut wide = [self.montgomery_form.limbs, [0; LIMBS]];
+        let kept = wide.as_flattened_mut();
+        digits::reduce(kept, &m.limbs, self.params.mod_neg_inv);
+        Uint::of_slice(&kept[count..])
+    }
+
+    pub fn zero(params: &FixedMontyParams<LIMBS>) -> Self
+        ensures { (result.1 ≡ params.now) × specs.Represents LIMBS result 0 }
+    {
+        // Reading the modulus brings in that it is odd, so above 0.
+        let _modulus = params.modulus;
+        FixedMontyForm { montgomery_form: Uint::zero(), params: *params }
+    }
+
+    pub fn one(params: &FixedMontyParams<LIMBS>) -> Self
+        ensures { (result.1 ≡ params.now) × specs.Represents LIMBS result 1 }
+    {
+        FixedMontyForm { montgomery_form: params.one, params: *params }
+    }
+
+    #[inline]
+    pub fn params(&self) -> FixedMontyParams<LIMBS>
+        ensures { result ≡ self.now.1 }
+    {
+        self.params
+    }
+
+    /// `x * R % modulus`
+    #[inline]
+    pub fn as_montgomery(&self) -> Uint<LIMBS>
+        ensures { result ≡ self.now.0 }
+    {
+        self.montgomery_form
+    }
+
+    /// As in the Rust crate, both must have the same modulus.
+    pub fn add(&self, rhs: &Self) -> Self
+        requires { rhs.now.1 ≡ self.now.1 }
+        ensures { result.1 ≡ self.now.1 }
+        ensures {
+            (x y : ℕ) → specs.Represents LIMBS self.now x → specs.Represents LIMBS rhs.now y
+              → specs.Represents LIMBS result (x + y)
+        }
+    {
+        let p = self.params.modulus.to_nz();
+        let sum = self.montgomery_form.add_mod(&rhs.montgomery_form, &p);
+        FixedMontyForm { montgomery_form: sum, params: self.params }
+    }
+
+    pub fn sub(&self, rhs: &Self) -> Self
+        requires { rhs.now.1 ≡ self.now.1 }
+        ensures { result.1 ≡ self.now.1 }
+        ensures {
+            (x y : ℕ) → specs.Represents LIMBS self.now x → specs.Represents LIMBS rhs.now y
+              → specs.Represents LIMBS result (x + self.now.1 - y % self.now.1)
+        }
+    {
+        let p = self.params.modulus.to_nz();
+        let difference = self.montgomery_form.sub_mod(&rhs.montgomery_form, &p);
+        FixedMontyForm { montgomery_form: difference, params: self.params }
+    }
+
+    pub fn neg(&self) -> Self
+        ensures { result.1 ≡ self.now.1 }
+        ensures {
+            (x : ℕ) → specs.Represents LIMBS self.now x → specs.Represents LIMBS result (self.now.1 - x % self.now.1)
+        }
+    {
+        let p = self.params.modulus.to_nz();
+        FixedMontyForm { montgomery_form: self.montgomery_form.neg_mod(&p), params: self.params }
+    }
+
+    pub fn mul(&self, rhs: &Self) -> Self
+        requires { rhs.now.1 ≡ self.now.1 }
+        ensures { result.1 ≡ self.now.1 }
+        ensures {
+            (x y : ℕ) → specs.Represents LIMBS self.now x → specs.Represents LIMBS rhs.now y
+              → specs.Represents LIMBS result (x * y)
+        }
+    {
+        let m = &self.params.modulus.value;
+        let count = digits::count(&m.limbs);
+        let mut wide = [[0; LIMBS]; 2];
+        let product = wide.as_flattened_mut();
+        digits::constant::product_mod(product, &self.montgomery_form.limbs, &rhs.montgomery_form.limbs, &m.limbs,
+            self.params.mod_neg_inv);
+        FixedMontyForm { montgomery_form: Uint::of_slice(&product[count..]), params: self.params }
+    }
+
+    #[inline]
+    pub fn square(&self) -> Self
+        ensures { result.1 ≡ self.now.1 }
+        ensures { (x : ℕ) → specs.Represents LIMBS self.now x → specs.Represents LIMBS result (x * x) }
+    {
+        self.mul(self)
+    }
+
+    /// `self ^ exponent`, by squaring from the top bit of the exponent down.
+    pub fn pow<const RHS_LIMBS: usize>(&self, exponent: &Uint<RHS_LIMBS>) -> Self
+        ensures { result.1 ≡ self.now.1 }
+        ensures { (x : ℕ) → specs.Represents LIMBS self.now x → specs.Represents LIMBS result (x ^ exponent.now) }
+    {
+        let m = &self.params.modulus.value;
+        digits::count(&m.limbs);
+        digits::count(&exponent.limbs);
+        let mut power = [0; LIMBS];
+        let mut table = [[0; LIMBS]; 16];
+        let mut chosen = [0; LIMBS];
+        let mut wide = [[0; LIMBS]; 2];
+        digits::constant::power(&mut power, &self.montgomery_form.limbs, &self.params.one.limbs, &exponent.limbs,
+            &m.limbs, self.params.mod_neg_inv, table.as_flattened_mut(), &mut chosen, wide.as_flattened_mut());
+        FixedMontyForm { montgomery_form: Uint { limbs: power }, params: self.params }
+    }
+}

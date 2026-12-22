@@ -1,0 +1,12 @@
+{
+  "name": "crypto-bigint-rattle",
+  "version": "0.1.0",
+  "description": "Use crypto-bigint-rattle, proved fixed-size unsigned integers for Rattle: U64 to U8192, wrapping and checked arithmetic, division, arithmetic modulo a number, and Montgomery's form with powers.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/crypto-bigint-rattle",
+  "repository": "https://github.com/jiayaoqijia/crypto-bigint-rattle"
+}

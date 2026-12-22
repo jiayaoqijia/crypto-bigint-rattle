@@ -1,0 +1,45 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Bytes, the highest or the lowest first.
+
+use crate::Uint;
+
+ghost { from std.List use reverse };
+
+impl<const LIMBS: usize> Uint<LIMBS> {
+    /// The lowest byte first. As in the Rust crate, there must be exactly `8 * LIMBS` bytes.
+    pub fn from_le_slice(bytes: &[u8]) -> Self
+        requires { length bytes.now ≡ 8 * LIMBS }
+        ensures { result ≡ specs.lowest_first 256 bytes.now }
+    {
+        Uint::of_digits(digits::of_bytes(bytes))
+    }
+
+    /// The highest byte first. As in the Rust crate, there must be exactly `8 * LIMBS` bytes.
+    pub fn from_be_slice(bytes: &[u8]) -> Self
+        requires { length bytes.now ≡ 8 * LIMBS }
+        ensures { result ≡ specs.highest_first 256 bytes.now }
+    {
+        let mut turned = bytes.to_vec();
+        turned.reverse();
+        Uint::from_le_slice(&turned)
+    }
+
+    /// `8 * LIMBS` bytes, the lowest first.
+    pub fn to_le_bytes(&self) -> Vec<u8>
+        ensures { (length result ≡ 8 * LIMBS) × (specs.lowest_first 256 result ≡ self.now) }
+    {
+        // Every limb, zeros too, so that how long this takes doesn't depend on the value.
+        digits::constant::to_bytes_whole(&self.limbs)
+    }
+
+    /// `8 * LIMBS` bytes, the highest first.
+    pub fn to_be_bytes(&self) -> Vec<u8>
+        ensures { (length result ≡ 8 * LIMBS) × (specs.highest_first 256 result ≡ self.now) }
+    {
+        let mut bytes = self.to_le_bytes();
+        bytes.reverse();
+        bytes
+    }
+}

@@ -1,0 +1,89 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Numbers that are known not to be 0, or to be odd. The Rust crate writes `NonZero<Uint<LIMBS>>` and
+//! `Odd<Uint<LIMBS>>`; here the number of limbs is the parameter.
+
+use std::marker::Model;
+
+use crate::Uint;
+
+ghost { from native.Bool use eqb, ltb };
+
+/// A `Uint` that is not 0.
+#[derive(Clone, Copy)]
+pub struct NonZero<const LIMBS: usize> {
+    pub(crate) value: Uint<LIMBS>,
+    ghost positive: { 0 < value },
+}
+
+impl<const LIMBS: usize> Model for NonZero<LIMBS> {
+    ghost Value = { ℕ };
+    ghost NonZero = { λ value. value };
+}
+
+/// An odd `Uint`.
+#[derive(Clone, Copy)]
+pub struct Odd<const LIMBS: usize> {
+    pub(crate) value: Uint<LIMBS>,
+    ghost odd: { value % 2 ≡ 1 },
+}
+
+impl<const LIMBS: usize> Model for Odd<LIMBS> {
+    ghost Value = { ℕ };
+    ghost Odd = { λ value. value };
+}
+
+impl<const LIMBS: usize> NonZero<LIMBS> {
+    /// `None` for 0. The Rust crate gives a `CtOption`.
+    pub fn new(n: Uint<LIMBS>) -> Option<Self>
+        ensures { result ≡ cond (ltb 0 n) (Some n) None }
+    {
+        if n.is_zero() { None } else { Some(NonZero { value: n }) }
+    }
+
+    #[inline]
+    pub fn get(self) -> Uint<LIMBS>
+        ensures { (result ≡ self) × (0 < result) }
+    {
+        self.value
+    }
+
+    #[inline]
+    pub fn as_ref(&self) -> &Uint<LIMBS>
+        ensures { (result.now ≡ self.now) × (0 < result.now) }
+    {
+        &self.value
+    }
+}
+
+impl<const LIMBS: usize> Odd<LIMBS> {
+    /// `None` for an even number. The Rust crate gives a `CtOption`.
+    pub fn new(n: Uint<LIMBS>) -> Option<Self>
+        ensures { result ≡ cond (eqb (n % 2) 1) (Some n) None }
+    {
+        if n.is_odd() { Some(Odd { value: n }) } else { None }
+    }
+
+    #[inline]
+    pub fn get(self) -> Uint<LIMBS>
+        ensures { (result ≡ self) × (result % 2 ≡ 1) }
+    {
+        self.value
+    }
+
+    #[inline]
+    pub fn as_ref(&self) -> &Uint<LIMBS>
+        ensures { (result.now ≡ self.now) × (result.now % 2 ≡ 1) }
+    {
+        &self.value
+    }
+
+    /// An odd number is not 0.
+    #[inline]
+    pub fn to_nz(&self) -> NonZero<LIMBS>
+        ensures { result ≡ self.now }
+    {
+        NonZero { value: self.value }
+    }
+}

@@ -1,0 +1,31 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌, ◌≤◌
+from RattleChecker.Goals.EachItem use EachItem
+from Rattle.digits.specs use AreDigits, value, weight
+from Rattle.digits.specs.Lemmas.Values use value_fits
+from native.List use length
+from native.List use get_or
+from std.List use List, [], ◌∷◌
+from std.Path use refl, subst, ◌≡◌
+
+-- Limbs of 64 bits are digits.
+pub words_are_digits {𝓁} : (xs : List ℕ) → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 64) xs → AreDigits xs
+unfolding get_or
+words_are_digits [] _ i = omega
+words_are_digits (x ∷ rest) each zero = each 0 x refl
+words_are_digits (x ∷ rest) each (suc i) = words_are_digits rest (λ j y e. each (suc j) y e) i
+
+-- The same, one limb at a time, for the tactic.
+pub word_fits {𝓁} : (xs : List ℕ) (i : ℕ) → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 64) xs → get_or xs i 0 < 2 ^ 64
+word_fits xs i each = words_are_digits {𝓁} xs each i
+
+-- Limbs of 64 bits write a number below 2^(64 * their count).
+pub words_fit {𝓁} : (xs : List ℕ) → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 64) xs → value xs < weight (length xs)
+words_fit xs each = value_fits xs (length xs) (words_are_digits {𝓁} xs each)
+
+-- The same, for limbs of a known count.
+pub words_fit_at {𝓁} : (xs : List ℕ) (n : ℕ) → length xs ≡ n → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 64) xs
+    → value xs < weight n
+words_fit_at xs n long each = subst (λ k. value xs < weight k) long (words_fit {𝓁} xs each)

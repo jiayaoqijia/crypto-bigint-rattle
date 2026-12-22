@@ -1,0 +1,56 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Bytes of a number, the lowest or the highest first.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleChecker.Goals.EachItem use EachItem
+from Rattle.core.specs.Traits.Clone use Appends, Equal, or_itself
+from Rattle.crypto_bigint.specs.Lemmas.Values use same_digits
+from Rattle.digits.specs use AllBelow, IsTrimmed, highest_first, lowest_first, weight
+from Rattle.digits.specs.Lemmas.Places use few_digits, highest-reverse, lowest-append, lowest-fits, lowest-padding, pow_groups
+from Rattle.digits.specs.Lemmas.Values use weight_in_bits
+from native.List use get_or, length, length-append, length-replicate, replicate, take, take_of_length-le
+from std.List use List, [], reverse, reverse-reverse, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Bytes are digits in base 256.
+pub bytes_below {𝓁} : (xs : List ℕ) → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 8) xs → AllBelow 256 xs
+unfolding get_or length
+bytes_below [] _ i long = absurd (omega only (long))
+bytes_below (x ∷ rest) each zero _ = each 0 x refl
+bytes_below (x ∷ rest) each (suc i) long = bytes_below rest (λ j y e. each (suc j) y e) i (omega only (long))
+
+-- Eight bytes to a limb.
+pub bytes_weight : (n : ℕ) → 256 ^ (8 * n) ≡ weight n
+bytes_weight n =
+    let bits : 64 * n ≡ 8 * (8 * n) = omega only in
+    sym (weight_in_bits n ∙ ap (λ k. 2 ^ k) bits ∙ pow_groups 2 8 (8 * n))
+
+-- `8 * n` bytes write a number of `n` limbs.
+pub bytes_fit {𝓁} : (xs : List ℕ) (n : ℕ) → length xs ≡ 8 * n → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 8) xs
+    → lowest_first 256 xs < weight n
+bytes_fit xs n long each =
+    subst (λ k. lowest_first 256 xs < k) (ap (λ k. 256 ^ k) long ∙ bytes_weight n)
+      (lowest-fits 256 (omega only) xs (bytes_below {𝓁} xs each))
+
+-- Trimmed bytes of a number of `n` limbs are at most `8 * n`.
+pub short_bytes : (xs : List ℕ) (n : ℕ) → IsTrimmed xs → lowest_first 256 xs < weight n → length xs ≤ 8 * n
+short_bytes xs n trimmed small =
+    few_digits 256 (omega only) xs (8 * n) trimmed (subst (λ k. lowest_first 256 xs < k) (sym (bytes_weight n)) small)
+
+-- Zeros at the top change nothing.
+pub padded : {old new : List ℕ} {n : ℕ} → length old ≤ n
+    → Appends (or_itself Equal) (take n old) (replicate (n - length old) 0) new
+    → (length new ≡ n) × (lowest_first 256 new ≡ lowest_first 256 old)
+padded {old} {new} {n} shorter (clones, same, is) =
+    let k = n - length old in
+    let zeros : clones ≡ replicate k 0 = same_digits (replicate k 0) clones same in
+    let whole : new ≡ old ++ replicate k 0 =
+      is ∙ ap (λ it. it ++ clones) (take_of_length-le old shorter) ∙ ap (λ it. old ++ it) zeros in
+    (ap length whole ∙ length-append old (replicate k 0) ∙ omega only (length-replicate {A = ℕ} k 0, shorter),
+      ap (λ it. lowest_first 256 it) whole ∙ lowest-append 256 old (replicate k 0)
+        ∙ ap (λ it. lowest_first 256 old + it * 256 ^ length old) (lowest-padding 256 k) ∙ omega only)
+
+-- Turned round, the highest byte comes first.
+pub turned : (xs : List ℕ) → lowest_first 256 (reverse xs) ≡ highest_first 256 xs
+turned xs = sym (highest-reverse 256 (reverse xs)) ∙ ap (λ it. highest_first 256 it) (reverse-reverse xs)

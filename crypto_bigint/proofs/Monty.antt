@@ -1,0 +1,257 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The Montgomery form: its parameters, and what each operation stands for.
+from RattleGenerated.Prelude use ThisTarget
+mod Monty {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.crypto_bigint.crate.needs {𝓁} as needs
+from Rattle.crypto_bigint.specs use AreParams, Represents, size
+from RattleChecker.Goals.EachItem use EachItem
+from Rattle.digits.specs use IsModulus
+from native.Bits use test_bit
+from Rattle.crypto_bigint.specs.Lemmas.Forms use
+    divisor_of, doubled, form_of, halving, modulus_of, nonempty, params_of, retrieved
+from Rattle.crypto_bigint.specs.Lemmas.Residues use low_word, rest_add, rest_sub
+from Rattle.crypto_bigint.specs.Lemmas.Values use flat_zeros, low_limb, padded, resized
+from Rattle.crypto_bigint.specs.Lemmas.Words use words_are_digits, words_fit_at
+from Rattle.digits.specs use AreDigits, AreZeros, IsTrimmed, value, weight
+from Rattle.digits.specs.Lemmas.Values use found, weight_in_bits, weight_pos, zeros_replicate
+from native.List use drop, get_or, length, length-replicate, replicate
+from native.Nat use div-eq_of_lt, mod-eq_of_lt, mod-lt, pow-zero, zero-mod
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The parameters
+
+pub monty-impl-FixedMontyParams-LIMBS-new_vartime-in_bounds-m-limbs : needs.monty-impl-FixedMontyParams-LIMBS-new_vartime-in_bounds-m-limbs-goal
+monty-impl-FixedMontyParams-LIMBS-new_vartime-in_bounds-m-limbs generics known =
+    let xs = known.fields_of-m.limbs in
+    let odd : value xs % 2 ≡ 1 = grind (known.fields_of-m.is, known.invariant_of-modulus.odd) in
+    omega only (nonempty xs (omega only (odd)), known.ranges-fields_of-m.m-limbs-length)
+
+pub monty-impl-FixedMontyParams-LIMBS-new_vartime-inverse_of-inverse-requires :
+    needs.monty-impl-FixedMontyParams-LIMBS-new_vartime-inverse_of-inverse-requires-goal
+monty-impl-FixedMontyParams-LIMBS-new_vartime-inverse_of-inverse-requires generics known =
+    let xs = known.fields_of-m.limbs in
+    let odd : value xs % 2 ≡ 1 = grind (known.fields_of-m.is, known.invariant_of-modulus.odd) in
+    let (long, at) = found xs known.element-m-limbs.is in
+    sym (ap (λ it. it % 2) at) ∙ sym (low_limb xs (omega only (long))) ∙ odd
+
+pub monty-impl-FixedMontyParams-LIMBS-new_vartime-invariant_of-result :
+    needs.monty-impl-FixedMontyParams-LIMBS-new_vartime-invariant_of-result-goal
+monty-impl-FixedMontyParams-LIMBS-new_vartime-invariant_of-result generics known =
+    let xs = known.fields_of-m.limbs in
+    let m = known.args.modulus in
+    let m_is : m ≡ value xs = known.fields_of-modulus.is ∙ known.fields_of-m.is in
+    let odd : m % 2 ≡ 1 = subst (λ it. it % 2 ≡ 1) (sym known.fields_of-modulus.is) known.invariant_of-modulus.odd in
+    let small : m < size generics.LIMBS =
+      subst (λ it. it < weight generics.LIMBS) (sym m_is)
+        (words_fit_at {𝓁} xs generics.LIMBS known.ranges-fields_of-m.m-limbs-length known.ranges-fields_of-m.m-limbs-items) in
+    let (_, _, trimmed_value) = known.trim.ensures.value in
+    let (_, copied, _) = known.to_vec-trimmed.ensures.value in
+    let divisor : value known.deref.result.now ≡ m = grind (known.deref.ensures.value, trimmed_value, copied, known.fields_of-modulus.is) in
+    let divisor-2 : value known.deref-2.result.now ≡ m = grind (known.deref-2.ensures.value, trimmed_value, copied, known.fields_of-modulus.is) in
+    let one_is : known.shifted_rem-one.result ≡ 1 % size generics.LIMBS * size generics.LIMBS % m =
+      known.shifted_rem-one.ensures.value ∙ grind (known.from_u64.ensures.value, divisor) in
+    let r2_is : known.shifted_rem-r2.result ≡ known.shifted_rem-one.result * size generics.LIMBS % m =
+      known.shifted_rem-r2.ensures.value ∙ ap (λ it. known.shifted_rem-one.result * size generics.LIMBS % it) divisor-2 in
+    let low : m % 2 ^ 64 ≡ known.element-m-limbs.value % 2 ^ 64 =
+      let (_, at) = found xs known.element-m-limbs.is in
+      ap (λ it. it % 2 ^ 64) m_is ∙ low_word xs (omega only (at, known.ranges-m-limbs.value)) ∙ ap (λ it. it % 2 ^ 64) at in
+    let (one_rest, r2_rest, inverts) = params_of odd small one_is r2_is low known.inverse_of-inverse.ensures.value in
+    record { holds = (odd, small, one_rest, r2_rest, inverts); }
+
+-- ---- Moving a number into the form
+
+pub monty-impl-Uint-LIMBS-shifted_rem-overflow_mul-moved : needs.monty-impl-Uint-LIMBS-shifted_rem-overflow_mul-moved-goal
+monty-impl-Uint-LIMBS-shifted_rem-overflow_mul-moved generics known = omega only (known.requires.fits)
+
+pub monty-impl-Uint-LIMBS-shifted_rem-div_rem-rest-requires-clause-unnamed-2 :
+    needs.monty-impl-Uint-LIMBS-shifted_rem-div_rem-rest-requires-clause-unnamed-2-goal
+monty-impl-Uint-LIMBS-shifted_rem-div_rem-rest-requires-clause-unnamed-2 generics known =
+    let (_, trimmed, positive) = known.requires.digits in
+    (nonempty _ positive, trimmed)
+
+pub monty-impl-Uint-LIMBS-shifted_rem-returns : needs.monty-impl-Uint-LIMBS-shifted_rem-returns-goal
+monty-impl-Uint-LIMBS-shifted_rem-returns generics known =
+    let (_, same, _) = known.requires.fits in
+    let (_, _, moved) = known.shifted_up-moved.ensures.value in
+    let (_, _, rest) = known.div_rem-rest.ensures.rest in
+    grind (known.of_digits.ensures.value, rest, moved, known.fields_of-self.is, weight_in_bits generics.LIMBS, same)
+
+-- ---- The form
+
+-- What `reduce` needs of the modulus of parameters.
+params_modulus : (limbs : ℕ) (xs : List ℕ) (m one r2 inverse : ℕ) → EachItem {𝓁, 0} ℕ (λ x. x < 2 ^ 64) xs
+    → length xs ≤ 2 ^ 57 → m ≡ value xs → AreParams limbs m one r2 inverse → IsModulus xs inverse
+params_modulus limbs xs m one r2 inverse each short m_is (odd, _, _, _, inverts) =
+    modulus_of {𝓁} xs inverse each short (subst (λ it. it % 2 ≡ 1) m_is odd)
+      (subst (λ it. (it * inverse + 1) % 2 ^ 64 ≡ 0) m_is inverts)
+
+pub monty-impl-FixedMontyForm-LIMBS-new-reduce-requires-clause-modulus :
+    needs.monty-impl-FixedMontyForm-LIMBS-new-reduce-requires-clause-modulus-goal
+monty-impl-FixedMontyForm-LIMBS-new-reduce-requires-clause-modulus generics known =
+    params_modulus generics.LIMBS known.fields_of-m.limbs _ _ _ _ known.ranges-fields_of-m.m-limbs-items
+      (omega only (known.count-count.ensures.fits, known.count-count.ensures.value))
+      (known.fields_of-params-modulus.is ∙ known.fields_of-m.is) known.invariant_of-params.holds
+
+pub monty-impl-FixedMontyForm-LIMBS-retrieve-reduce-requires-clause-modulus :
+    needs.monty-impl-FixedMontyForm-LIMBS-retrieve-reduce-requires-clause-modulus-goal
+monty-impl-FixedMontyForm-LIMBS-retrieve-reduce-requires-clause-modulus generics known =
+    params_modulus generics.LIMBS known.fields_of-m.limbs _ _ _ _ known.ranges-fields_of-m.m-limbs-items
+      (omega only (known.count-count.ensures.fits, known.count-count.ensures.value))
+      (known.fields_of-self-params-modulus.is ∙ known.fields_of-m.is) known.invariant_of-self-params.holds
+
+-- What `retrieve` reduces is below the modulus times `R`.
+wide_small : {v f m w : ℕ} → v ≡ f → f < m → 0 < w → v < m * w
+wide_small {v} {f} {m} {w} same small positive = grind (same, small, positive)
+
+pub monty-impl-FixedMontyForm-LIMBS-zero-invariant_of-result :
+    needs.monty-impl-FixedMontyForm-LIMBS-zero-invariant_of-result-goal
+monty-impl-FixedMontyForm-LIMBS-zero-invariant_of-result generics known =
+    let (odd, _, _, _, _) = known.invariant_of-params.holds in
+    record { below = omega only (known.zero.ensures.value, known.fields_of-params.is, odd); }
+
+-- ---- Sums, differences and products
+
+sum_represents : (limbs : ℕ) {s r : ℕ × ℕ} {f g p q sum : ℕ} → s ≡ (f, p) → r ≡ (g, q) → r.1 ≡ s.1
+    → sum ≡ (f + g) % p
+    → (x y : ℕ) → Represents limbs s x → Represents limbs r y → Represents limbs (sum, p) (x + y)
+sum_represents limbs {s} {r} {f} {g} {p} {q} {sum} s_is r_is same sum_is x y hx hy =
+    let hx' : f ≡ x * size limbs % p = subst (λ it. Represents limbs it x) s_is hx in
+    let qp : q ≡ p = ap (λ it. it.1) (sym r_is) ∙ same ∙ ap (λ it. it.1) s_is in
+    let hy' : g ≡ y * size limbs % p = subst (λ it. g ≡ y * size limbs % it) qp (subst (λ it. Represents limbs it y) r_is hy) in
+    sum_is ∙ rest_add hx' hy'
+
+difference_represents : (limbs : ℕ) {s r : ℕ × ℕ} {f g p q d : ℕ} → s ≡ (f, p) → r ≡ (g, q) → r.1 ≡ s.1 → 0 < p
+    → d ≡ (f + p - g) % p
+    → (x y : ℕ) → Represents limbs s x → Represents limbs r y → Represents limbs (d, p) (x + s.1 - y % s.1)
+difference_represents limbs {s} {r} {f} {g} {p} {q} {d} s_is r_is same positive d_is x y hx hy =
+    let hx' : f ≡ x * size limbs % p = subst (λ it. Represents limbs it x) s_is hx in
+    let qp : q ≡ p = ap (λ it. it.1) (sym r_is) ∙ same ∙ ap (λ it. it.1) s_is in
+    let hy' : g ≡ y * size limbs % p = subst (λ it. g ≡ y * size limbs % it) qp (subst (λ it. Represents limbs it y) r_is hy) in
+    let sp : s.1 ≡ p = ap (λ it. it.1) s_is in
+    subst (λ it. d ≡ (x + it - y % it) * size limbs % p) (sym sp) (d_is ∙ rest_sub positive hx' hy')
+
+negation_represents : (limbs : ℕ) {s : ℕ × ℕ} {f p n : ℕ} → s ≡ (f, p) → 0 < p → n ≡ (p - f) % p
+    → (x : ℕ) → Represents limbs s x → Represents limbs (n, p) (s.1 - x % s.1)
+negation_represents limbs {s} {f} {p} {n} s_is positive n_is x hx =
+    let hx' : f ≡ x * size limbs % p = subst (λ it. Represents limbs it x) s_is hx in
+    let none : 0 ≡ 0 * size limbs % p = sym (ap (λ it. it % p) (omega only) ∙ zero-mod p) in
+    let sp : s.1 ≡ p = ap (λ it. it.1) s_is in
+    let made : (0 + p - f) % p ≡ (0 + p - x % p) * size limbs % p = rest_sub positive none hx' in
+    subst (λ it. n ≡ (it - x % it) * size limbs % p) (sym sp)
+      (n_is ∙ ap (λ it. it % p) (omega only) ∙ made ∙ ap (λ it. (it - x % p) * size limbs % p) (omega only))
+
+pub monty-impl-FixedMontyForm-LIMBS-add-returns-clause-unnamed-2 :
+    needs.monty-impl-FixedMontyForm-LIMBS-add-returns-clause-unnamed-2-goal
+monty-impl-FixedMontyForm-LIMBS-add-returns-clause-unnamed-2 generics known =
+    let p_is : known.to_nz-p.result ≡ known.fields_of-self.params =
+      known.to_nz-p.ensures.value ∙ sym known.fields_of-self-params.is in
+    sum_represents generics.LIMBS known.fields_of-self.is known.fields_of-rhs.is known.requires
+      (known.add_mod-sum.ensures.value ∙ ap (λ it. (known.fields_of-self.montgomery_form + known.fields_of-rhs.montgomery_form) % it) p_is)
+
+pub monty-impl-FixedMontyForm-LIMBS-sub-returns-clause-unnamed-2 :
+    needs.monty-impl-FixedMontyForm-LIMBS-sub-returns-clause-unnamed-2-goal
+monty-impl-FixedMontyForm-LIMBS-sub-returns-clause-unnamed-2 generics known =
+    let p_is : known.to_nz-p.result ≡ known.fields_of-self.params =
+      known.to_nz-p.ensures.value ∙ sym known.fields_of-self-params.is in
+    let (odd, _, _, _, _) = known.invariant_of-self-params.holds in
+    difference_represents generics.LIMBS known.fields_of-self.is known.fields_of-rhs.is known.requires
+      (omega only (odd, known.fields_of-self-params.is))
+      (known.sub_mod-difference.ensures.value ∙ ap (λ it. (known.fields_of-self.montgomery_form + it - known.fields_of-rhs.montgomery_form) % it) p_is)
+
+pub monty-impl-FixedMontyForm-LIMBS-neg-returns-clause-unnamed-2 :
+    needs.monty-impl-FixedMontyForm-LIMBS-neg-returns-clause-unnamed-2-goal
+monty-impl-FixedMontyForm-LIMBS-neg-returns-clause-unnamed-2 generics known =
+    let p_is : known.to_nz-p.result ≡ known.fields_of-self.params =
+      known.to_nz-p.ensures.value ∙ sym known.fields_of-self-params.is in
+    let (odd, _, _, _, _) = known.invariant_of-self-params.holds in
+    negation_represents generics.LIMBS known.fields_of-self.is (omega only (odd, known.fields_of-self-params.is))
+      (known.neg_mod.ensures.value ∙ ap (λ it. (it - known.fields_of-self.montgomery_form) % it) p_is)
+
+pub monty-impl-FixedMontyForm-LIMBS-mul-product_mod-requires-clause-modulus :
+    needs.monty-impl-FixedMontyForm-LIMBS-mul-product_mod-requires-clause-modulus-goal
+monty-impl-FixedMontyForm-LIMBS-mul-product_mod-requires-clause-modulus generics known =
+    params_modulus generics.LIMBS known.fields_of-m.limbs _ _ _ _ known.ranges-fields_of-m.m-limbs-items
+      (omega only (known.count-count.ensures.fits, known.count-count.ensures.value))
+      (known.fields_of-self-params-modulus.is ∙ known.fields_of-m.is) known.invariant_of-self-params.holds
+
+-- ---- Powers
+-- ---- Making and reading the form, on the stack
+
+pub monty-impl-FixedMontyForm-LIMBS-new-multiply-requires-clause-zeros :
+    needs.monty-impl-FixedMontyForm-LIMBS-new-multiply-requires-clause-zeros-goal
+monty-impl-FixedMontyForm-LIMBS-new-multiply-requires-clause-zeros generics known =
+    subst AreZeros (sym known.as_flattened_mut-product.ensures.before) (flat_zeros 2 generics.LIMBS)
+
+pub monty-impl-FixedMontyForm-LIMBS-new-returns : needs.monty-impl-FixedMontyForm-LIMBS-new-returns-goal
+monty-impl-FixedMontyForm-LIMBS-new-returns generics known =
+    let xs = known.fields_of-m.limbs in
+    let long : length xs ≡ generics.LIMBS = known.ranges-fields_of-m.m-limbs-length in
+    let m_is : known.fields_of-params.modulus ≡ value xs = known.fields_of-params-modulus.is ∙ known.fields_of-m.is in
+    let (odd, _, _, r2_is, _) = known.invariant_of-params.holds in
+    let t = value (drop (length xs) known.borrow-reduce.new) in
+    let old_is : value known.borrow-multiply.new ≡ known.args.integer.now * known.fields_of-params.r2 =
+      grind (known.multiply.ensures.unnamed-2, known.fields_of-integer.is, known.fields_of-params-r2.is) in
+    let t_is : known.of_slice.result ≡ t =
+      grind (known.of_slice.ensures.value, known.index.ensures.value, known.count-count.ensures.value) in
+    let same : t * weight generics.LIMBS % value xs ≡ known.args.integer.now * known.fields_of-params.r2 % value xs =
+      subst (λ n. t * weight n % value xs ≡ value known.borrow-multiply.new % value xs) long
+          known.reduce.ensures.unnamed-3
+        ∙ ap (λ it. it % value xs) old_is in
+    let form = form_of {m = value xs} generics.LIMBS (subst (λ it. it % 2 ≡ 1) m_is odd) known.reduce.ensures.less
+      (subst (λ it. known.fields_of-params.r2 ≡ weight generics.LIMBS * weight generics.LIMBS % it) m_is r2_is) same in
+    (refl, grind (t_is, form, m_is, known.fields_of-params.is))
+
+pub monty-impl-FixedMontyForm-LIMBS-retrieve-reduce-requires-clause-small :
+    needs.monty-impl-FixedMontyForm-LIMBS-retrieve-reduce-requires-clause-small-goal
+monty-impl-FixedMontyForm-LIMBS-retrieve-reduce-requires-clause-small generics known =
+    let xs = known.fields_of-m.limbs in
+    let old_is : value known.as_flattened_mut-kept.result.old ≡ known.fields_of-self.montgomery_form =
+      ap value known.as_flattened_mut-kept.ensures.before ∙ padded known.fields_of-self-montgomery_form.limbs generics.LIMBS
+        ∙ sym known.fields_of-self-montgomery_form.is in
+    let m_is : known.fields_of-self.params ≡ value xs =
+      known.fields_of-self-params.is ∙ known.fields_of-self-params-modulus.is ∙ known.fields_of-m.is in
+    let below : known.fields_of-self.montgomery_form < value xs =
+      subst (λ it. known.fields_of-self.montgomery_form < it) m_is known.invariant_of-self.below in
+    wide_small old_is below (weight_pos (length xs))
+
+pub monty-impl-FixedMontyForm-LIMBS-retrieve-returns : needs.monty-impl-FixedMontyForm-LIMBS-retrieve-returns-goal
+monty-impl-FixedMontyForm-LIMBS-retrieve-returns generics known x hx =
+    let xs = known.fields_of-m.limbs in
+    let long : length xs ≡ generics.LIMBS = known.ranges-fields_of-m.m-limbs-length in
+    let f = known.fields_of-self.montgomery_form in
+    let p = known.fields_of-self.params in
+    let s_is = known.fields_of-self.is in
+    let hx' : f ≡ x * size generics.LIMBS % p = subst (λ it. Represents generics.LIMBS it x) s_is hx in
+    let m_is : p ≡ value xs =
+      known.fields_of-self-params.is ∙ known.fields_of-self-params-modulus.is ∙ known.fields_of-m.is in
+    let (odd, _, _, _, _) = known.invariant_of-self-params.holds in
+    let odd' : value xs % 2 ≡ 1 =
+      subst (λ it. it % 2 ≡ 1) (known.fields_of-self-params-modulus.is ∙ known.fields_of-m.is) odd in
+    let old_is : value known.as_flattened_mut-kept.result.old ≡ f =
+      ap value known.as_flattened_mut-kept.ensures.before ∙ padded known.fields_of-self-montgomery_form.limbs generics.LIMBS
+        ∙ sym known.fields_of-self-montgomery_form.is in
+    let below : f < value xs = subst (λ it. f < it) m_is known.invariant_of-self.below in
+    let t = value (drop (length xs) known.borrow-reduce.new) in
+    let t_is : known.of_slice.result ≡ t =
+      grind (known.of_slice.ensures.value, known.index.ensures.value, known.count-count.ensures.value) in
+    let same' : t * weight generics.LIMBS % value xs ≡ f % value xs =
+      subst (λ n. t * weight n % value xs ≡ value known.as_flattened_mut-kept.result.old % value xs) long
+          known.reduce.ensures.unnamed-3
+        ∙ ap (λ it. it % value xs) old_is in
+    let made : t ≡ x % value xs = retrieved {m = value xs} generics.LIMBS odd' known.reduce.ensures.less below same'
+      (subst (λ it. f ≡ x * size generics.LIMBS % it) m_is hx') in
+    t_is ∙ made ∙ ap (λ it. x % it) (sym (ap (λ it. it.1) s_is ∙ m_is))
+
+pub monty-impl-FixedMontyForm-LIMBS-pow-power-requires-clause-modulus :
+    needs.monty-impl-FixedMontyForm-LIMBS-pow-power-requires-clause-modulus-goal
+monty-impl-FixedMontyForm-LIMBS-pow-power-requires-clause-modulus generics known =
+    params_modulus generics.LIMBS known.fields_of-m.limbs _ _ _ _ known.ranges-fields_of-m.m-limbs-items
+      (omega only (known.count.ensures.fits, known.count.ensures.value))
+      (known.fields_of-self-params-modulus.is ∙ known.fields_of-m.is) known.invariant_of-self-params.holds

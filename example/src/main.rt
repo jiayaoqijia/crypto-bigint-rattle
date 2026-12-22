@@ -1,0 +1,50 @@
+// Copyright 2026 The crypto-bigint-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Powers modulo an odd number, in Montgomery's form, with a proof that the result is `base ^ exponent % modulus`.
+
+#![targets("x86_64-linux")]
+
+use crypto_bigint::{FixedMontyForm, FixedMontyParams, NonZero, Odd, U256};
+
+/// `base ^ exponent % modulus`, for an odd modulus.
+pub fn power_mod(base: &U256, exponent: &U256, modulus: &Odd<4>) -> U256
+    ensures { result ≡ base.now ^ exponent.now % modulus.now }
+{
+    let params = FixedMontyParams::new_vartime(*modulus);
+    let form = FixedMontyForm::new(base, &params);
+    form.pow(exponent).retrieve()
+}
+
+fn hex(x: &U256) -> String {
+    let words = x.to_words();
+    format!("{:016x}{:016x}{:016x}{:016x}", words[3], words[2], words[1], words[0])
+}
+
+#[unconfined]
+fn main() {
+    // 2^255 - 19, the prime of Curve25519.
+    let p = U256::from_words([u64::MAX - 18, u64::MAX, u64::MAX, u64::MAX >> 1]);
+    let modulus = Odd::new(p).unwrap();
+    let one = U256::one();
+    let p_less_one = p.wrapping_sub(&one);
+
+    // Fermat: a ^ (p - 1) % p is 1 for a prime p and any a that p does not divide.
+    for a in [2u64, 3, 5, 12345] {
+        let base = U256::from_u64(a);
+        println!("{} ^ (p - 1) % p = {}", a, hex(&power_mod(&base, &p_less_one, &modulus)));
+    }
+
+    // a ^ (p - 2) is the inverse of a modulo p.
+    let base = U256::from_u64(9);
+    let inverse = power_mod(&base, &p.wrapping_sub(&U256::from_u64(2)), &modulus);
+    let nonzero = NonZero::new(p).unwrap();
+    println!("1 / 9 mod p = {}", hex(&inverse));
+    println!("9 * (1 / 9) mod p = {}", hex(&base.mul_mod_vartime(&inverse, &nonzero)));
+
+    // Bytes in and out.
+    let bytes = p.to_be_bytes();
+    assert!(U256::from_be_slice(&bytes) == p);
+    let (quotient, rest) = p.div_rem_vartime(&NonZero::new(U256::from_u64(1_000_000_007)).unwrap());
+    println!("p / 1000000007 = {}, rest {}", hex(&quotient), hex(&rest));
+}

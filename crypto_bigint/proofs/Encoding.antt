@@ -1,0 +1,43 @@
+-- Copyright 2026 The crypto-bigint-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Bytes, the highest or the lowest first.
+from RattleGenerated.Prelude use ThisTarget
+mod Encoding {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.crypto_bigint.crate.needs {𝓁} as needs
+from Rattle.crypto_bigint.specs.Lemmas.Bytes use bytes_fit, padded, short_bytes, turned
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.digits.specs.Lemmas.Places use highest-reverse
+from Rattle.digits.specs use IsTrimmed, highest_first, lowest_first, value, weight
+from native.List use length, length-reverse
+from std.List use List, reverse
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub encoding-impl-Uint-LIMBS-from_le_slice-of_digits-requires :
+    needs.encoding-impl-Uint-LIMBS-from_le_slice-of_digits-requires-goal
+encoding-impl-Uint-LIMBS-from_le_slice-of_digits-requires generics known =
+    let (digits, trimmed, same) = known.of_bytes.ensures.value in
+    (digits,
+      subst (λ it. it < weight generics.LIMBS) (sym same)
+        (bytes_fit {𝓁} known.args.bytes.now generics.LIMBS known.requires known.ranges.bytes-items),
+      trimmed)
+
+pub encoding-impl-Uint-LIMBS-from_be_slice-returns : needs.encoding-impl-Uint-LIMBS-from_be_slice-returns-goal
+encoding-impl-Uint-LIMBS-from_be_slice-returns generics known =
+    let copied : known.to_vec-turned.result ≡ known.args.bytes.now =
+      equal_clones known.args.bytes.now known.to_vec-turned.result known.to_vec-turned.ensures.value in
+    let reversed : known.deref.result.now ≡ reverse known.args.bytes.now =
+      grind (known.deref.ensures.value, known.deref_mut.ensures.before, known.deref_mut.ensures.after,
+        known.reverse.ensures.value, copied) in
+    known.from_le_slice.ensures.value ∙ ap (λ it. lowest_first 256 it) reversed ∙ turned known.args.bytes.now
+
+pub encoding-impl-Uint-LIMBS-to_be_bytes-returns : needs.encoding-impl-Uint-LIMBS-to_be_bytes-returns-goal
+encoding-impl-Uint-LIMBS-to_be_bytes-returns generics known =
+    let bytes = known.to_le_bytes-bytes.result in
+    let (long, same) = known.to_le_bytes-bytes.ensures.value in
+    let turned_is : known.borrow-deref_mut.new ≡ reverse bytes =
+      grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.reverse.ensures.value) in
+    (ap length turned_is ∙ length-reverse bytes ∙ long,
+      ap (λ it. highest_first 256 it) turned_is ∙ highest-reverse 256 bytes ∙ same)
